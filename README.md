@@ -45,20 +45,21 @@ clear error instead of installing an incompatible binary.
 
 | Software | Version | Install Method |
 |----------|---------|----------------|
-| Nginx | 1.30.7 | Compile |
-| OpenSSL | 3.5.9 + official security patches through 2026-11-17 | Embedded in Nginx |
-| MariaDB | 11.4.13 LTS | Official binary (default) |
-| MySQL | 8.4.13 LTS | Official binary (not supported on Ubuntu 26.04) |
+| Nginx | 1.30.8 | Compile |
+| OpenSSL | 3.5.9 + official security patches through 2026-11-24 | Embedded in Nginx |
+| MariaDB | 11.4.14 LTS | Official binary (default) |
+| MySQL | 8.4.13.1 LTS | Official binary (not supported on Ubuntu 26.04) |
 | PHP | 8.4.28 (fresh install) | Compile |
-| Redis | 8.10.3 | Compile (optional) |
-| Memcached | 1.6.45 | Compile (optional) |
-| Composer | 2.11.2 | Verified PHAR |
+| Redis | 8.12.0 | Compile (optional) |
+| Memcached | 1.6.46 | Compile (optional) |
+| Composer | 2.11.3 | Verified PHAR |
 | WP-CLI | 2.12.0 | Verified PHAR |
-| acme.sh | 3.1.6 | Verified official tarball |
+| acme.sh | 3.1.7 | Verified official tarball |
 
-The Nginx and PHP security baseline was reviewed on **2026-11-21**. Nginx
-1.30.7 fixes the nine vulnerabilities disclosed on 2026-11-18, including the
-major HTTP/2 flow-control and TLS request-body issues. Fresh installations use
+The complete pinned security baseline was reviewed on **2026-11-30**. Nginx
+1.30.8 fixes CVE-2026-132779. The embedded OpenSSL 3.5.9 build carries all
+twelve official 3.5-branch security fixes published through 2026-11-24 while
+the signed 3.5.10 release is scheduled for 2026-12-01. Fresh installations use
 PHP 8.4.28. Existing PHP 8.2, 8.3, 8.4, and 8.5 installations upgrade to the
 pinned latest patch in their current release series (8.2.36, 8.3.37, 8.4.28,
 and 8.5.13 respectively) rather than crossing a release-series boundary.

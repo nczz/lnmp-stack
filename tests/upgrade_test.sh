@@ -664,7 +664,7 @@ assert_eq REVIEW "$(_upgrade_component_status redis)" 'v1.3 Redis transition'
 
 RUNTIME[nginx]=1.30.4
 RUNTIME[php]=8.4.25
-RUNTIME[db]=11.4.13
+RUNTIME[db]=11.4.14
 RUNTIME[redis]=8.10.1
 assert_eq OUTDATED "$(_upgrade_component_status nginx)" 'v1.6 Nginx patch transition'
 assert_eq OUTDATED "$(_upgrade_component_status php)" 'v1.6 PHP patch transition'

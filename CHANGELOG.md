@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.21 — 2026-11-30
+
+### Complete November Security Baseline
+
+- Update Nginx stable to 1.30.8 for CVE-2026-132779 and extend the embedded
+  OpenSSL 3.5.9 build with the four official 3.5-branch fixes from the
+  2026-11-24 advisory, covering CVE-2026-84786, CVE-2026-107494,
+  CVE-2026-121482, and CVE-2026-84785 while the signed 3.5.10 artifact remains
+  scheduled for 2026-12-01.
+- Update the database and operator-tool security baseline to MySQL 8.4.13.1,
+  MariaDB 11.4.14, Composer 2.11.3, and acme.sh 3.1.7.
+- Refresh optional runtime dependencies to Redis 8.12.0, Memcached 1.6.46,
+  Swoole 6.3.0, OpenResty LuaJIT 2.1-20261117, and NDK 0.3.4.
+- Pin every updated immutable artifact and OpenSSL patch by verified SHA-256.
+
 ## v1.7.20 — 2026-11-21
 
 ### Upgrade State and CI Portability
