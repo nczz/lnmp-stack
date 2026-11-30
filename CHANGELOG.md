@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.22 — 2026-11-30
+
+### Live Website Backup Reliability
+
+- Retry a website archive once when files change during the read, retain a
+  validated readable archive if the live tree remains active, and continue
+  database, configuration, and offsite backup processing instead of aborting
+  on GNU tar's recoverable status 1.
+
 ## v1.7.21 — 2026-11-30
 
 ### Complete November Security Baseline

@@ -37,8 +37,26 @@ fi
 # Backup website files
 echo "Backing up website files..."
 if [[ -d /home/wwwroot ]]; then
-    tar czf "${BACKUP_PATH}/wwwroot.tar.gz" -C /home wwwroot
-    echo "  /home/wwwroot → ${BACKUP_PATH}/wwwroot.tar.gz"
+    wwwroot_archive="${BACKUP_PATH}/wwwroot.tar.gz"
+    tar_status=0
+    for attempt in 1 2; do
+        tar_status=0
+        tar czf "$wwwroot_archive" -C /home wwwroot || tar_status=$?
+        if ((tar_status == 0)); then
+            break
+        fi
+        if ((tar_status != 1)); then
+            exit "$tar_status"
+        fi
+        if ((attempt == 1)); then
+            echo "  Website files changed during backup; retrying once."
+        fi
+    done
+    tar -tzf "$wwwroot_archive" >/dev/null
+    if ((tar_status == 1)); then
+        echo "  Warning: live website files changed during both archive passes; the readable archive was retained."
+    fi
+    echo "  /home/wwwroot → ${wwwroot_archive}"
 fi
 
 # Backup configs
