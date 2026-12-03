@@ -1920,6 +1920,23 @@ _upgrade_db_wait() {
     return 1
 }
 
+_upgrade_capture_active_services() {
+    local service
+    for service in "$@"; do
+        systemctl is-active --quiet "$service" && printf '%s\n' "$service"
+    done
+}
+
+_upgrade_restore_active_services() {
+    local service
+    for service in "$@"; do
+        if ! systemctl is-active --quiet "$service"; then
+            systemctl start "$service" || return 1
+        fi
+        systemctl is-active --quiet "$service" || return 1
+    done
+}
+
 _upgrade_create_logical_backup() {
     local dump_bin="$1" logical_dump="$2"
     install -m 0600 /dev/null "$logical_dump" \
@@ -1943,6 +1960,7 @@ _upgrade_create_logical_backup() {
 _upgrade_db() {
     _check_db_arch_support
     local engine service old_prefix data_dir url sha version archive stage extracted candidate
+    local -a active_dependents=()
     if [[ -x /usr/local/mariadb/bin/mariadb ]]; then
         engine=mariadb
         service=mariadb
@@ -2010,13 +2028,19 @@ _upgrade_db() {
         "${old_prefix}"/*) internal_rel="${data_dir#"${old_prefix}"/}" ;;
     esac
 
+    mapfile -t active_dependents < <(_upgrade_capture_active_services php-fpm nginx)
+
     systemctl stop "$service" || {
+        _upgrade_restore_active_services "${active_dependents[@]}" \
+            || log_err "Cannot restore web services after ${service} stop failed."
         rm -rf "$stage"
         die "Cannot stop ${service}; database binaries were not changed."
     }
     if ! mv "$old_prefix" "$old_backup" || ! mv "$extracted" "$old_prefix"; then
         [[ -d "$old_backup" && ! -d "$old_prefix" ]] && mv "$old_backup" "$old_prefix"
-        if systemctl start "$service" && systemctl is-active --quiet "$service"; then
+        if systemctl start "$service" \
+            && systemctl is-active --quiet "$service" \
+            && _upgrade_restore_active_services "${active_dependents[@]}"; then
             _upgrade_mark_backup "$backup_root" rolled-back
             _upgrade_rollback_ok "$engine" "$logical_dump"
         else
@@ -2068,6 +2092,12 @@ _upgrade_db() {
         fi
     fi
 
+    if [[ $failed -eq 0 ]] \
+        && ! _upgrade_restore_active_services "${active_dependents[@]}"; then
+        log_err "Database is ready, but a previously active web service did not recover."
+        failed=1
+    fi
+
     if [[ $failed -eq 0 ]]; then
         record_installed_version "${engine^^}" "$version"
         rm -rf "$stage"
@@ -2092,7 +2122,9 @@ _upgrade_db() {
     fi
     _install_database_client_links "$engine" "$old_prefix" || true
     ldconfig || true
-    if systemctl start "$service" && _upgrade_db_wait "$admin_bin"; then
+    if systemctl start "$service" \
+        && _upgrade_db_wait "$admin_bin" \
+        && _upgrade_restore_active_services "${active_dependents[@]}"; then
         _upgrade_mark_backup "$backup_root" rolled-back
         _upgrade_rollback_ok "$engine" "$logical_dump"
     else

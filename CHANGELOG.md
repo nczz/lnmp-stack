@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.27 — 2026-12-03
+
+### Database-Dependent Service Recovery
+
+- Restore Nginx and PHP-FPM when stopping the database transitively stops
+  project web services through systemd `Requires=` relationships.
+- Treat failure to restore a previously active web service as an upgrade
+  failure and include the same recovery gate in database rollback paths.
+
 ## v1.7.26 — 2026-12-03
 
 ### Protected Database Rollback Dump

@@ -649,6 +649,46 @@ if _upgrade_redis_wait; then
     fail 'failed Redis service must not be reported ready'
 fi
 unset -f systemctl
+declare -A SERVICE_STATE=(
+    [mariadb]=active
+    [php-fpm]=active
+    [nginx]=active
+)
+SYSTEMCTL_CALLS=''
+SYSTEMCTL_FAIL_START=''
+systemctl() {
+    local action="$1" service
+    case "$action" in
+        is-active)
+            service="${3:-${2:-}}"
+            [[ "${SERVICE_STATE[$service]:-inactive}" = active ]]
+            ;;
+        start)
+            service="$2"
+            SYSTEMCTL_CALLS+="${SYSTEMCTL_CALLS:+ }start:${service}"
+            [[ "$service" != "$SYSTEMCTL_FAIL_START" ]] || return 1
+            SERVICE_STATE[$service]=active
+            ;;
+        *) return 90 ;;
+    esac
+}
+assert_eq $'php-fpm\nnginx' \
+    "$(_upgrade_capture_active_services php-fpm nginx)" \
+    'active database-dependent service inventory'
+SERVICE_STATE[php-fpm]=inactive
+SERVICE_STATE[nginx]=inactive
+_upgrade_restore_active_services php-fpm nginx \
+    || fail 'previously active web services must recover after a database restart'
+assert_eq 'start:php-fpm start:nginx' "$SYSTEMCTL_CALLS" \
+    'database-dependent service restart order'
+SERVICE_STATE[nginx]=inactive
+SYSTEMCTL_FAIL_START=nginx
+if _upgrade_restore_active_services nginx; then
+    fail 'database upgrade must fail when a previously active web service cannot restart'
+fi
+unset -f systemctl
+unset SERVICE_STATE SYSTEMCTL_CALLS SYSTEMCTL_FAIL_START
+
 
 NGINX_BUILD_OUTPUT='nginx version: nginx/1.30.4 configure arguments: --with-http_ssl_module --add-module=/opt/custom-nginx-module'
 Nginx_Modules_Options=''
