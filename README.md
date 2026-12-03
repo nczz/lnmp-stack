@@ -374,7 +374,8 @@ exposing credentials.
 
 Database upgrades require `/root/.my.cnf`. Before changing binaries, the
 command writes a compressed `--all-databases` logical dump under
-`/var/backups/lnmp/`. The previous database binary prefix is retained beside
+`/var/backups/lnmp/`. The dump itself is mode `0600` inside a mode `0700`
+rollback directory. The previous database binary prefix is retained beside
 the live prefix. A failed deployment attempts binary rollback, but database
 metadata changes can be one-way; retain the logical dump until application
 checks pass. Custom data directories remain in place.

@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.26 — 2026-12-03
+
+### Protected Database Rollback Dump
+
+- Create database pre-upgrade logical dumps with mode `0600`, rather than
+  relying only on their mode `0700` parent rollback directory.
+- Remove incomplete logical dumps when the dump pipeline fails or produces no
+  data.
+
 ## v1.7.25 — 2026-12-03
 
 ### Firewall Deny Reliability

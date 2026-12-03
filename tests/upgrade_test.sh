@@ -574,6 +574,35 @@ assert_eq 700 "$(_upgrade_file_metadata "$BACKUP_ROOT" | cut -d: -f1)" \
 assert_eq 600 "$(_upgrade_file_metadata "${BACKUP_ROOT}/status" | cut -d: -f1)" \
     'rollback backup status mode'
 _upgrade_mark_backup "$BACKUP_ROOT" completed
+FAKE_DB_DUMP="${TEST_TMP}/fake-db-dump"
+cat > "$FAKE_DB_DUMP" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" = '--defaults-extra-file=/root/.my.cnf --all-databases --single-transaction --routines --events --triggers' ]] \
+    || exit 91
+printf '%s\n' 'CREATE DATABASE protected_backup;'
+EOF
+chmod +x "$FAKE_DB_DUMP"
+LOGICAL_DUMP="${BACKUP_ROOT}/all-databases.sql.gz"
+_upgrade_create_logical_backup "$FAKE_DB_DUMP" "$LOGICAL_DUMP"
+assert_eq 600 "$(_upgrade_file_metadata "$LOGICAL_DUMP" | cut -d: -f1)" \
+    'database logical backup mode'
+assert_eq 'CREATE DATABASE protected_backup;' "$(gzip -dc "$LOGICAL_DUMP")" \
+    'database logical backup content'
+FAILING_DB_DUMP="${TEST_TMP}/failing-db-dump"
+cat > "$FAILING_DB_DUMP" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' 'incomplete dump'
+exit 92
+EOF
+chmod +x "$FAILING_DB_DUMP"
+FAILED_LOGICAL_DUMP="${BACKUP_ROOT}/failed-all-databases.sql.gz"
+set +e
+(_upgrade_create_logical_backup "$FAILING_DB_DUMP" "$FAILED_LOGICAL_DUMP") \
+    >/dev/null 2>&1
+failed_dump_rc=$?
+set -e
+[[ "$failed_dump_rc" -ne 0 ]] || fail 'failing database dump pipeline must fail the upgrade'
+[[ ! -e "$FAILED_LOGICAL_DUMP" ]] || fail 'incomplete database logical backup must be removed'
 for i in 1 2 3 4 5; do
     mkdir "${LNMP_UPGRADE_BACKUP_DIR}/2020010100000${i}-nginx-test"
     printf 'completed\n' > "${LNMP_UPGRADE_BACKUP_DIR}/2020010100000${i}-nginx-test/status"

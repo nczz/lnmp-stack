@@ -1920,6 +1920,26 @@ _upgrade_db_wait() {
     return 1
 }
 
+_upgrade_create_logical_backup() {
+    local dump_bin="$1" logical_dump="$2"
+    install -m 0600 /dev/null "$logical_dump" \
+        || die "Cannot create protected database logical backup: ${logical_dump}"
+    if ! (
+        set -o pipefail
+        "$dump_bin" --defaults-extra-file=/root/.my.cnf --all-databases \
+            --single-transaction --routines --events --triggers | gzip -9 > "$logical_dump"
+    ); then
+        rm -f "$logical_dump"
+        die "Database logical backup failed; upgrade was not started."
+    fi
+    if [[ ! -s "$logical_dump" ]]; then
+        rm -f "$logical_dump"
+        die "Database logical backup is empty; upgrade was not started."
+    fi
+    chmod 0600 "$logical_dump" \
+        || die "Cannot protect database logical backup: ${logical_dump}"
+}
+
 _upgrade_db() {
     _check_db_arch_support
     local engine service old_prefix data_dir url sha version archive stage extracted candidate
@@ -1964,10 +1984,7 @@ _upgrade_db() {
         "${backup_root}/db-config/${service}.service.d"
 
     log_info "Creating pre-upgrade logical backup: ${logical_dump}"
-    "$dump_bin" --defaults-extra-file=/root/.my.cnf --all-databases \
-        --single-transaction --routines --events --triggers | gzip -9 > "$logical_dump" \
-        || die "Database logical backup failed; upgrade was not started."
-    [[ -s "$logical_dump" ]] || die "Database logical backup is empty; upgrade was not started."
+    _upgrade_create_logical_backup "$dump_bin" "$logical_dump"
 
     download_src "${engine}" "$url" "$sha"
     archive="${cur_dir}/src/$(basename "$url")"
