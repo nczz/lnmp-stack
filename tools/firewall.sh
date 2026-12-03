@@ -12,11 +12,29 @@ source "${LNMP_DIR}/lib/common.sh"
 source "${LNMP_DIR}/lib/detect.sh"
 source "${LNMP_DIR}/lib/security.sh"
 
-# Detect which firewall is currently active
+# Inspect only the INPUT policy and explicit port rules. Docker and other
+# services may add unrelated DROP rules that do not make the host firewall
+# restrictive.
+_iptables_input_policy() {
+    local command_name="$1"
+    "$command_name" -S INPUT 2>/dev/null \
+        | awk '$1 == "-P" && $2 == "INPUT" { print $3; found=1; exit } END { if (!found) print "ACCEPT" }'
+}
+
+_iptables_has_port_rules() {
+    local command_name="$1"
+    "$command_name" -S INPUT 2>/dev/null \
+        | grep -Eq -- '^-A INPUT .*--dport [0-9]+.* -j (ACCEPT|DROP|REJECT)$'
+}
+
+# Detect which firewall is currently active.
 _detect_active_firewall() {
     if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -i "^Status: active" >/dev/null; then
         echo "ufw"
-    elif iptables -L INPUT -n 2>/dev/null | grep -i "DROP" >/dev/null; then
+    elif [[ "$(_iptables_input_policy iptables)" != ACCEPT \
+        || "$(_iptables_input_policy ip6tables)" != ACCEPT ]] \
+        || _iptables_has_port_rules iptables \
+        || _iptables_has_port_rules ip6tables; then
         echo "iptables"
     else
         echo "none"
@@ -174,14 +192,23 @@ firewall_allow() {
 
     case "$active" in
         iptables)
-            # Check if rule already exists
-            if iptables -C INPUT -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null; then
+            # An explicit deny may exist on a permissive INPUT policy. Remove
+            # that managed deny before adding the allow rule.
+            local changed=0
+            if iptables -D INPUT -p "$proto" --dport "$port" -j DROP 2>/dev/null; then changed=1; fi
+            if ip6tables -D INPUT -p "$proto" --dport "$port" -j DROP 2>/dev/null; then changed=1; fi
+            if ! iptables -C INPUT -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null; then
+                iptables -A INPUT -p "$proto" --dport "$port" -j ACCEPT
+                changed=1
+            fi
+            if ! ip6tables -C INPUT -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null; then
+                ip6tables -A INPUT -p "$proto" --dport "$port" -j ACCEPT
+                changed=1
+            fi
+            if [[ "$changed" = 0 ]]; then
                 log_warn "Port ${port}/${proto} is already allowed."
                 return 0
             fi
-            # Insert before the DROP policy takes effect (before last rule)
-            iptables -A INPUT -p "$proto" --dport "$port" -j ACCEPT
-            ip6tables -A INPUT -p "$proto" --dport "$port" -j ACCEPT
             _save_iptables
             log_ok "Allowed port ${port}/${proto} (IPv4 + IPv6)."
             ;;
@@ -202,16 +229,24 @@ firewall_deny() {
     active=$(_detect_active_firewall)
 
     if [[ "$active" = "none" ]]; then
-        die "Firewall is not active. Run 'lnmp firewall on' first."
+        active=iptables
+        log_warn "No restrictive firewall baseline is active; adding an explicit port deny."
     fi
 
     case "$active" in
         iptables)
-            # Remove ACCEPT rule for this port
             iptables -D INPUT -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || true
             ip6tables -D INPUT -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || true
+            if [[ "$(_iptables_input_policy iptables)" = ACCEPT ]] \
+                && ! iptables -C INPUT -p "$proto" --dport "$port" -j DROP 2>/dev/null; then
+                iptables -I INPUT 1 -p "$proto" --dport "$port" -j DROP
+            fi
+            if [[ "$(_iptables_input_policy ip6tables)" = ACCEPT ]] \
+                && ! ip6tables -C INPUT -p "$proto" --dport "$port" -j DROP 2>/dev/null; then
+                ip6tables -I INPUT 1 -p "$proto" --dport "$port" -j DROP
+            fi
             _save_iptables
-            log_ok "Denied port ${port}/${proto} (rule removed)."
+            log_ok "Denied port ${port}/${proto} (IPv4 + IPv6)."
             ;;
         ufw)
             ufw deny "${port}/${proto}"

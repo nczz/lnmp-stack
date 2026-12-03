@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.25 — 2026-12-03
+
+### Firewall Deny Reliability
+
+- Ignore unrelated Docker DROP rules when detecting whether the host INPUT
+  firewall is active.
+- Make `lnmp firewall deny` install a persistent IPv4/IPv6 DROP rule when the
+  INPUT policy is permissive, instead of only removing an allow rule.
+- Remove that explicit deny when the operator later allows the same port.
+
 ## v1.7.24 — 2026-12-03
 
 ### OpenSSL Official Security Release

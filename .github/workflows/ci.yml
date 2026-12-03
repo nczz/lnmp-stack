@@ -26,6 +26,8 @@ jobs:
         run: bash tests/db_client_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
+      - name: Firewall behavior
+        run: bash tests/firewall_test.sh
 
   ubuntu-compatibility:
     runs-on: ubuntu-24.04
@@ -48,6 +50,8 @@ jobs:
         run: bash tests/db_client_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
+      - name: Firewall behavior
+        run: bash tests/firewall_test.sh
       - name: OS detection
         env:
           EXPECTED_UBUNTU: ${{ matrix.ubuntu }}
