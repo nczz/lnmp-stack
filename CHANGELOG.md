@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.32 — 2026-12-04
+
+### Byte-stable Security Repair
+
+- Preserve the original final-newline state when inspecting Nginx files so an
+  already-guarded legacy config is not backed up or reloaded as a false change.
+
 ## v1.7.31 — 2026-12-04
 
 ### Existing-vhost PHP Script Guards

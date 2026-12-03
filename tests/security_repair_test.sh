@@ -35,6 +35,12 @@ location ~ [^/]\.php(/|$)
     include pathinfo.conf;
 }
 EOF
+
+printf '%s' "location ~ \.php$ {
+    try_files \$uri =404;
+    fastcgi_pass unix:/tmp/php-cgi.sock;
+}" > "${CONF_DIR}/enable-php-current.conf"
+cp "${CONF_DIR}/enable-php-current.conf" "${TEST_TMP}/current.before"
 cp "${CONF_DIR}/enable-php-pathinfo.conf" "${TEST_TMP}/pathinfo.before"
 
 cat > "${CONF_DIR}/vhost/site.conf" <<'EOF'
@@ -89,6 +95,8 @@ assert_count 2 "try_files \$uri =404;" "${CONF_DIR}/vhost/site.conf" 'unguarded 
 assert_count 1 "try_files \$fastcgi_script_name =404;" "${CONF_DIR}/vhost/site.conf" 'existing custom guard'
 cmp -s "${TEST_TMP}/pathinfo.before" "${CONF_DIR}/enable-php-pathinfo.conf" \
     || fail 'pathinfo-protected include was modified'
+cmp -s "${TEST_TMP}/current.before" "${CONF_DIR}/enable-php-current.conf" \
+    || fail 'current config without a final newline was modified'
 assert_count 1 'reload nginx' "$FAKE_SYSTEMCTL_LOG" 'successful Nginx reload'
 BACKUP_DIR=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/first.out")
 [[ -n "$BACKUP_DIR" && -f "${BACKUP_DIR}/manifest" ]] || fail 'backup manifest missing'

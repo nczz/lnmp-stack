@@ -4,7 +4,7 @@
 _rewrite_php_script_guards_file() {
     local source_file="$1" output_file="$2"
 
-    awk '
+    if ! awk '
         function brace_delta(line, text, opens, closes) {
             text = line
             sub(/[[:space:]]*#.*/, "", text)
@@ -82,7 +82,16 @@ _rewrite_php_script_guards_file() {
                 exit 2
             }
         }
-    ' "$source_file" > "$output_file"
+    ' "$source_file" > "$output_file"; then
+        return 1
+    fi
+
+    # awk always terminates printed records with a newline. Preserve a legacy
+    # file's exact final-newline state so an already-safe config remains byte
+    # identical and does not trigger a backup or reload.
+    if [[ -s "$source_file" ]] && [[ $(tail -c 1 "$source_file" | wc -l) -eq 0 ]]; then
+        truncate -s -1 "$output_file"
+    fi
 }
 
 _restore_php_script_guard_files() {
