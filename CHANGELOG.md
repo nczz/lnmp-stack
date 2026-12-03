@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.33 — 2026-12-04
+
+### Existing-host Default-server Reconciliation
+
+- Add `lnmp security unknown-host` to replace only the default HTTP and TLS
+  servers with rejecting catch-alls while preserving every named vhost.
+- Create the local default TLS certificate only when no pair exists, and roll
+  back new files or restore previous defaults on validation or reload failure.
+
 ## v1.7.32 — 2026-12-04
 
 ### Byte-stable Security Repair

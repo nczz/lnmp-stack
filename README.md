@@ -147,6 +147,17 @@ The repair changes only PHP FastCGI location blocks that have no direct or
 inherited guard. It backs up each changed file, validates the complete Nginx
 configuration, reloads only on success, and restores the originals on failure.
 
+Existing installations can also replace only their default HTTP/TLS servers
+with rejecting catch-alls:
+
+```bash
+lnmp --yes security unknown-host
+```
+
+This leaves every named vhost unchanged, creates a local default TLS
+certificate only when no pair exists, and uses the same backup, validation,
+reload, and rollback transaction.
+
 ### PHP
 
 | Parameter | Default | Description |

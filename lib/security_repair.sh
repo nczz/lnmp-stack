@@ -235,3 +235,195 @@ security_php_script_guard() {
     check_root
     _repair_php_script_guards
 }
+
+_restore_unknown_host_files() {
+    local nginx_bin="$1" systemctl_bin="$2" nginx_service="$3" backup_dir="$4"
+    shift 4
+    local item backup_file target_file restore_failed=0
+
+    for item in "$@"; do
+        backup_file="${item%%|*}"
+        target_file="${item#*|}"
+        if [[ "$backup_file" = ABSENT ]]; then
+            rm -f -- "$target_file" || restore_failed=1
+        else
+            cp -p -- "$backup_file" "$target_file" || restore_failed=1
+        fi
+    done
+
+    if (( restore_failed != 0 )) || ! "$nginx_bin" -t; then
+        printf 'Unknown-host rollback failed; inspect backup: %s\n' "$backup_dir" >&2
+        printf 'rollback-failed\n' > "${backup_dir}/status"
+        return 1
+    fi
+    if ! "$systemctl_bin" reload "$nginx_service"; then
+        printf 'Unknown-host files were restored, but Nginx reload failed. Backup: %s\n' "$backup_dir" >&2
+        printf 'rollback-failed\n' > "${backup_dir}/status"
+        return 1
+    fi
+
+    printf 'rolled-back\n' > "${backup_dir}/status"
+    printf 'Unknown-host changes rolled back. Backup: %s\n' "$backup_dir" >&2
+    return 0
+}
+
+_repair_unknown_host_rejection() {
+    local conf_dir="${LNMP_NGINX_CONF_DIR:-/usr/local/nginx/conf}"
+    local nginx_bin="${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
+    local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
+    local nginx_service="${LNMP_NGINX_SERVICE:-nginx}"
+    local backup_root="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
+    local openssl_bin="${LNMP_OPENSSL_BIN:-openssl}"
+    local http_template="${LNMP_DEFAULT_HTTP_TEMPLATE:-${cur_dir}/conf/nginx/default_vhost.conf}"
+    local tls_template="${LNMP_DEFAULT_TLS_TEMPLATE:-${cur_dir}/conf/nginx/default_catch_all.conf}"
+    local http_target="${conf_dir}/vhost/default.conf"
+    local tls_target="${conf_dir}/default_catch_all.conf"
+    local cert_target="${conf_dir}/ssl/default.crt"
+    local key_target="${conf_dir}/ssl/default.key"
+    local backup_dir backup_file item source target mode cert_tmp='' spec
+    local changed_count=0
+    local -a restore_items=()
+
+    [[ -x "$nginx_bin" ]] || {
+        printf 'Nginx binary is unavailable: %s\n' "$nginx_bin" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    command -v "$openssl_bin" >/dev/null 2>&1 || {
+        printf 'OpenSSL is unavailable: %s\n' "$openssl_bin" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -r "$http_template" && -r "$tls_template" ]] || {
+        printf 'Unknown-host templates are unavailable.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -d "${conf_dir}/vhost" && -d "${conf_dir}/ssl" ]] || {
+        printf 'Nginx vhost or SSL configuration directory is unavailable.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    if { [[ -e "$cert_target" ]] && [[ ! -e "$key_target" ]]; } \
+            || { [[ ! -e "$cert_target" ]] && [[ -e "$key_target" ]]; }; then
+        printf 'Default TLS certificate pair is incomplete; refusing replacement.\n' >&2
+        return 1
+    fi
+    if [[ -e "$cert_target" ]] \
+            && { [[ ! -f "$cert_target" || -L "$cert_target" ]] \
+                || [[ ! -f "$key_target" || -L "$key_target" ]]; }; then
+        printf 'Default TLS certificate pair must use regular, non-symlink files.\n' >&2
+        return 1
+    fi
+    "$systemctl_bin" is-active --quiet "$nginx_service" || {
+        printf 'Nginx service is not active; refusing configuration mutation.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    "$nginx_bin" -t || {
+        printf 'Existing Nginx configuration is invalid; refusing configuration mutation.\n' >&2
+        return 1
+    }
+
+    if [[ -f "$http_target" && -f "$tls_target" ]] \
+            && cmp -s -- "$http_template" "$http_target" \
+            && cmp -s -- "$tls_template" "$tls_target" \
+            && [[ -f "$cert_target" && -f "$key_target" ]]; then
+        printf 'Unknown-host rejection is already current.\n'
+        return 0
+    fi
+
+    mkdir -p "$backup_root" || return 1
+    backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-nginx-unknown-host-XXXXXX") \
+        || return 1
+    chmod 0700 "$backup_dir"
+    : > "${backup_dir}/manifest"
+    chmod 0600 "${backup_dir}/manifest"
+
+    for spec in \
+            "${http_template}|${http_target}|0644" \
+            "${tls_template}|${tls_target}|0644"; do
+        source="${spec%%|*}"
+        spec="${spec#*|}"
+        target="${spec%%|*}"
+        mode="${spec##*|}"
+        if [[ -f "$target" ]] && cmp -s -- "$source" "$target"; then
+            continue
+        fi
+
+        if [[ -e "$target" ]]; then
+            [[ -f "$target" && ! -L "$target" ]] || {
+                printf 'Refusing non-regular Nginx configuration: %s\n' "$target" >&2
+                _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+                    "$backup_dir" "${restore_items[@]}" || true
+                return 1
+            }
+            backup_file="${backup_dir}/file-${#restore_items[@]}"
+            cp -p -- "$target" "$backup_file" || {
+                _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+                    "$backup_dir" "${restore_items[@]}" || true
+                return 1
+            }
+        else
+            backup_file=ABSENT
+        fi
+        item="${backup_file}|${target}"
+        restore_items+=("$item")
+        printf '%s\t%s\n' "$backup_file" "$target" >> "${backup_dir}/manifest"
+        if ! install -m "$mode" "$source" "$target"; then
+            _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+                "$backup_dir" "${restore_items[@]}" || true
+            return 1
+        fi
+        changed_count=$((changed_count + 1))
+    done
+
+    if [[ ! -e "$cert_target" && ! -e "$key_target" ]]; then
+        cert_tmp=$(mktemp -d "${backup_dir}/certificate-XXXXXX") || {
+            _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+                "$backup_dir" "${restore_items[@]}" || true
+            return 1
+        }
+        if ! "$openssl_bin" req -x509 -nodes -days 3650 -newkey rsa:2048 \
+                -keyout "${cert_tmp}/default.key" \
+                -out "${cert_tmp}/default.crt" \
+                -subj '/CN=default.invalid' >/dev/null 2>&1; then
+            rm -rf -- "$cert_tmp"
+            _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+                "$backup_dir" "${restore_items[@]}" || true
+            return 1
+        fi
+
+        for spec in \
+                "${cert_tmp}/default.key|${key_target}|0600" \
+                "${cert_tmp}/default.crt|${cert_target}|0644"; do
+            source="${spec%%|*}"
+            spec="${spec#*|}"
+            target="${spec%%|*}"
+            mode="${spec##*|}"
+            item="ABSENT|${target}"
+            restore_items+=("$item")
+            printf 'ABSENT\t%s\n' "$target" >> "${backup_dir}/manifest"
+            if ! install -m "$mode" "$source" "$target"; then
+                rm -rf -- "$cert_tmp"
+                _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+                    "$backup_dir" "${restore_items[@]}" || true
+                return 1
+            fi
+            changed_count=$((changed_count + 1))
+        done
+        rm -rf -- "$cert_tmp"
+    fi
+
+    if "$nginx_bin" -t && "$systemctl_bin" reload "$nginx_service"; then
+        printf 'completed\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        printf 'Unknown-host rejection updated in %d file(s).\n' "$changed_count"
+        printf 'Backup: %s\n' "$backup_dir"
+        return 0
+    fi
+
+    _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+        "$backup_dir" "${restore_items[@]}" || true
+    return 1
+}
+
+security_unknown_host() {
+    check_root
+    _repair_unknown_host_rejection
+}

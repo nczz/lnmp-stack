@@ -153,8 +153,8 @@ Commands:
                         Manage certificates, vhost renewal safety, and acme.sh
   db add|del|list|import|export|repair-clients
                         Manage databases and reconcile client commands
-  security php-script-guard
-                        Reconcile existing Nginx PHP script guards transactionally
+  security ...          Reconcile existing Nginx security configuration
+                        transactionally; see lnmp security --help
   firewall ...          Manage ufw/iptables rules
   addons ...            Manage PHP extensions and optional services
   reset-password        Reset MySQL/MariaDB root password
