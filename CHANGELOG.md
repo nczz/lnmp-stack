@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.35 — 2026-12-04
+
+### Legacy TLS Catch-all Activation
+
+- Add the dedicated TLS catch-all include before legacy `vhost/*.conf` loading
+  when it is absent, within the same transactional `nginx.conf` migration.
+
 ## v1.7.34 — 2026-12-04
 
 ### Legacy Inline Default-listener Migration

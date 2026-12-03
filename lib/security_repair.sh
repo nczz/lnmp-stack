@@ -268,9 +268,13 @@ _restore_unknown_host_files() {
 }
 
 _rewrite_legacy_http_default_listener() {
-    local source_file="$1" output_file="$2"
+    local source_file="$1" output_file="$2" add_tls_include=y
 
-    if ! awk '
+    if grep -Eq '^[[:space:]]*include[[:space:]]+([^;[:space:]]*/)?default_catch_all\.conf[[:space:]]*;' "$source_file"; then
+        add_tls_include=n
+    fi
+
+    if ! awk -v add_tls_include="$add_tls_include" '
         /^[[:space:]]*listen[[:space:]]+(0\.0\.0\.0:)?80[[:space:]]/ && /default_server/ {
             if ($0 !~ /^[[:space:]]*listen[[:space:]]+(0\.0\.0\.0:)?80([[:space:]]+(default_server|reuseport))*[[:space:]]*;[[:space:]]*$/) {
                 exit 3
@@ -284,7 +288,19 @@ _rewrite_legacy_http_default_listener() {
             print line
             next
         }
-        { print }
+        add_tls_include == "y" && /^[[:space:]]*include[[:space:]]+([^;[:space:]]*\/)?vhost\/\*\.conf[[:space:]]*;/ {
+            match($0, /^[[:space:]]*/)
+            print substr($0, RSTART, RLENGTH) "include default_catch_all.conf;"
+            tls_include_added = 1
+        }
+        {
+            print
+        }
+        END {
+            if (add_tls_include == "y" && !tls_include_added) {
+                exit 5
+            }
+        }
     ' "$source_file" > "$output_file"; then
         return 1
     fi
@@ -326,6 +342,10 @@ _repair_unknown_host_rejection() {
     }
     [[ -d "${conf_dir}/vhost" && -d "${conf_dir}/ssl" ]] || {
         printf 'Nginx vhost or SSL configuration directory is unavailable.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -f "$nginx_conf" && ! -L "$nginx_conf" ]] || {
+        printf 'Main Nginx configuration must be a regular, non-symlink file: %s\n' "$nginx_conf" >&2
         return "$EX_UNAVAILABLE"
     }
     if { [[ -e "$cert_target" ]] && [[ ! -e "$key_target" ]]; } \

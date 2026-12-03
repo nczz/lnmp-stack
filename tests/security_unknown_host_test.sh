@@ -78,6 +78,7 @@ http {
         server_name _;
         root /home/wwwroot/default;
     }
+    include vhost/*.conf;
 }
 EOF
 cat > "${CONF_DIR}/vhost/default.conf" <<'EOF'
@@ -101,6 +102,8 @@ grep -Fq 'listen 80 reuseport;' "${CONF_DIR}/nginx.conf" \
 if grep -Fq 'default_server' "${CONF_DIR}/nginx.conf"; then
     fail 'legacy HTTP listener retained default_server'
 fi
+[[ "$(grep -Fc 'include default_catch_all.conf;' "${CONF_DIR}/nginx.conf")" = 1 ]] \
+    || fail 'TLS catch-all include was not installed exactly once'
 [[ -f "${CONF_DIR}/ssl/default.crt" && -f "${CONF_DIR}/ssl/default.key" ]] \
     || fail 'default TLS certificate pair was not created'
 [[ "$(file_mode "${CONF_DIR}/ssl/default.key")" = 600 ]] || fail 'default TLS key mode is not 0600'
@@ -125,6 +128,7 @@ http {
         server_name _;
         return 200;
     }
+    include vhost/*.conf;
 }
 EOF
 cp "${ROLLBACK_CONF}/nginx.conf" "${TEST_TMP}/rollback-nginx.before"

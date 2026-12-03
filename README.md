@@ -160,6 +160,8 @@ reload, and rollback transaction.
 When a legacy `nginx.conf` embeds the port-80 default server, the repair removes
 only its `default_server` designation and preserves its remaining listener
 options before activating the dedicated rejecting server.
+It also inserts the dedicated TLS catch-all include before legacy
+`vhost/*.conf` loading when that include is absent.
 
 ### PHP
 
