@@ -836,3 +836,154 @@ security_service_logs() {
     check_root
     _repair_service_logs
 }
+
+_php_exception_privacy_enabled() {
+    local php_bin="$1" php_fpm_bin="$2"
+
+    # shellcheck disable=SC2016
+    "$php_bin" -r '
+        if (ini_get("zend.exception_ignore_args") !== "1") {
+            exit(1);
+        }
+        try {
+            (static function ($secret): void {
+                throw new Exception("lnmp privacy probe");
+            })("LNMP_PRIVATE_ARGUMENT");
+        } catch (Throwable $exception) {
+            foreach ($exception->getTrace() as $frame) {
+                if (array_key_exists("args", $frame)) {
+                    exit(1);
+                }
+            }
+        }
+    ' >/dev/null 2>&1 \
+        && "$php_fpm_bin" -i 2>/dev/null \
+            | awk -F ' => ' '
+                $1 == "zend.exception_ignore_args" && $2 == "On" { enabled = 1 }
+                END { exit enabled ? 0 : 1 }
+            '
+}
+
+_restore_php_exception_privacy() {
+    local target="$1" backup_file="$2" backup_dir="$3"
+    local systemctl_bin="$4" php_fpm_service="$5"
+
+    if [[ "$backup_file" = ABSENT ]]; then
+        rm -f -- "$target"
+    else
+        cp -p -- "$backup_file" "$target"
+    fi
+    "$systemctl_bin" reload "$php_fpm_service" >/dev/null 2>&1 || true
+    printf 'rolled-back\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf 'PHP exception privacy change rolled back. Backup: %s\n' "$backup_dir" >&2
+}
+
+_repair_php_exception_privacy() {
+    local config_dir="${LNMP_PHP_CONFIG_DIR:-/usr/local/php/etc}"
+    local target="${LNMP_PHP_SECURITY_INI:-${config_dir}/php.d/99-lnmp-security.ini}"
+    local php_bin="${LNMP_PHP_BIN:-/usr/local/php/bin/php}"
+    local php_fpm_bin="${LNMP_PHP_FPM_BIN:-/usr/local/php/sbin/php-fpm}"
+    local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
+    local php_fpm_service="${LNMP_PHP_FPM_SERVICE:-php-fpm}"
+    local backup_root="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
+    local target_owner="${LNMP_PHP_SECURITY_OWNER:-root}"
+    local target_group="${LNMP_PHP_SECURITY_GROUP:-root}"
+    local target_uid target_gid temp backup_dir backup_file=ABSENT
+
+    [[ -x "$php_bin" && -x "$php_fpm_bin" ]] || {
+        printf 'PHP CLI or PHP-FPM binary is unavailable.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -d "$(dirname "$target")" && ! -L "$(dirname "$target")" ]] || {
+        printf 'PHP scan directory is unavailable: %s\n' "$(dirname "$target")" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    if [[ -e "$target" || -L "$target" ]]; then
+        [[ -f "$target" && ! -L "$target" ]] || {
+            printf 'PHP security overlay must be a regular, non-symlink file: %s\n' "$target" >&2
+            return 1
+        }
+    fi
+    "$systemctl_bin" is-active --quiet "$php_fpm_service" || {
+        printf 'PHP-FPM is not active; refusing configuration mutation.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    "$php_fpm_bin" -t >/dev/null 2>&1 || {
+        printf 'Existing PHP-FPM configuration is invalid; refusing mutation.\n' >&2
+        return 1
+    }
+
+    if _php_exception_privacy_enabled "$php_bin" "$php_fpm_bin"; then
+        printf 'PHP exception argument privacy is already current.\n'
+        return 0
+    fi
+
+    target_uid=$(_security_resolve_uid "$target_owner") || return "$EX_UNAVAILABLE"
+    target_gid=$(_security_resolve_gid "$target_group") || return "$EX_UNAVAILABLE"
+    temp=$(mktemp "$(dirname "$target")/.99-lnmp-security.XXXXXX") || return 1
+    if [[ -f "$target" ]]; then
+        awk '
+            !/^[[:space:]]*zend\.exception_ignore_args[[:space:]]*=/
+        ' "$target" > "$temp" || {
+            rm -f -- "$temp"
+            return 1
+        }
+    fi
+    if [[ -s "$temp" ]]; then
+        printf '\n' >> "$temp"
+    fi
+    cat >> "$temp" <<'EOF'
+; Keep function arguments, including credentials and tokens, out of production
+; exception traces. Exception messages and call locations remain available.
+zend.exception_ignore_args=On
+EOF
+
+    mkdir -p "$backup_root" || {
+        rm -f -- "$temp"
+        return 1
+    }
+    backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-php-exception-privacy-XXXXXX") \
+        || {
+            rm -f -- "$temp"
+            return 1
+        }
+    chmod 0700 "$backup_dir"
+    if [[ -f "$target" ]]; then
+        backup_file="${backup_dir}/99-lnmp-security.ini"
+        cp -p -- "$target" "$backup_file" || {
+            rm -f -- "$temp"
+            return 1
+        }
+    fi
+    printf '%s\t%s\n' "$backup_file" "$target" > "${backup_dir}/manifest"
+    chmod 0600 "${backup_dir}/manifest"
+
+    if ! install -o "$target_uid" -g "$target_gid" -m 0644 "$temp" "$target"; then
+        rm -f -- "$temp"
+        _restore_php_exception_privacy "$target" "$backup_file" "$backup_dir" \
+            "$systemctl_bin" "$php_fpm_service"
+        return 1
+    fi
+    rm -f -- "$temp"
+
+    if "$php_fpm_bin" -t >/dev/null 2>&1 \
+            && "$systemctl_bin" reload "$php_fpm_service" \
+            && "$systemctl_bin" is-active --quiet "$php_fpm_service" \
+            && _php_exception_privacy_enabled "$php_bin" "$php_fpm_bin"; then
+        printf 'completed\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        printf 'PHP exception argument privacy enabled.\n'
+        printf 'Backup: %s\n' "$backup_dir"
+        return 0
+    fi
+
+    _restore_php_exception_privacy "$target" "$backup_file" "$backup_dir" \
+        "$systemctl_bin" "$php_fpm_service"
+    return 1
+}
+
+security_php_exception_privacy() {
+    check_root
+    _repair_php_exception_privacy
+}

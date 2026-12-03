@@ -30,6 +30,8 @@ jobs:
         run: bash tests/security_unknown_host_test.sh
       - name: Service-log security repair
         run: bash tests/security_service_logs_test.sh
+      - name: PHP exception privacy repair
+        run: bash tests/security_php_privacy_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
       - name: Firewall behavior
@@ -60,6 +62,8 @@ jobs:
         run: bash tests/security_unknown_host_test.sh
       - name: Service-log security repair
         run: bash tests/security_service_logs_test.sh
+      - name: PHP exception privacy repair
+        run: bash tests/security_php_privacy_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
       - name: Firewall behavior

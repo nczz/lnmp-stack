@@ -198,6 +198,18 @@ the same PECL extension during full installs. For fresh installs, LNMP enforces
 `99-lnmp-security.ini`, preventing function arguments such as credentials and
 tokens from entering production exception traces.
 
+Existing installations can enable only the exception-argument privacy setting
+without replacing `php.ini` or compatibility overlays:
+
+```bash
+lnmp --yes security php-exception-privacy
+```
+
+The repair updates the project-managed security overlay, validates both CLI
+trace redaction and PHP-FPM's effective setting, reloads PHP-FPM only after a
+successful native configuration test, and restores the prior overlay on
+failure.
+
 Fresh installs keep CLI `disable_functions` empty, set `enable_dl=Off`, and
 apply `PHP_FPM_DISABLE_FUNCTIONS` only to the `[www]` pool through
 `php_admin_value`. The default blocks external process creation without

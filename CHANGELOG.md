@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.38 — 2026-12-04
+
+### Existing-host PHP Exception Privacy
+
+- Add `lnmp security php-exception-privacy` to hide function arguments in
+  production exception traces without replacing operator-owned PHP settings.
+- Validate native PHP-FPM configuration, effective CLI/FPM values, and actual
+  trace redaction before completion; restore and reload the previous managed
+  overlay if validation or reload fails.
+
 ## v1.7.37 — 2026-12-04
 
 ### Quiet Service-log Validation

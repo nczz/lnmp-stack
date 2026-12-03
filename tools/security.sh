@@ -14,7 +14,7 @@ source "${LNMP_DIR}/lib/security_repair.sh"
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp security {php-script-guard|unknown-host|service-logs}
+  lnmp security {php-script-guard|unknown-host|service-logs|php-exception-privacy}
 
 Commands:
   php-script-guard  Add a 404 existence guard only to unguarded PHP FastCGI
@@ -23,12 +23,16 @@ Commands:
                     catch-alls, creating the default TLS certificate if absent.
   service-logs      Restrict active service logs and install daily 365-day
                     rotation, replacing only single-purpose overlapping policy.
+  php-exception-privacy
+                    Hide function arguments in production exception traces,
+                    then validate and reload PHP-FPM transactionally.
 
 Each command backs up changed files under /var/backups/lnmp and validates the
 affected configuration before completion. Nginx repairs reload only after a
 successful complete configuration test and restore originals after failure.
 Service-log repair preserves file contents and operator policies that manage
-anything outside /home/wwwlogs.
+anything outside /home/wwwlogs. PHP privacy repair changes only the managed
+security overlay and restores it if PHP-FPM validation or reload fails.
 EOF
 }
 
@@ -64,6 +68,14 @@ case "${1:-}" in
         esac
         reject_extra_args 'lnmp security service-logs' "$@"
         security_service_logs
+        ;;
+    php-exception-privacy)
+        shift
+        case "${1:-}" in
+            --help|-h|help) echo 'Usage: lnmp security php-exception-privacy'; exit 0 ;;
+        esac
+        reject_extra_args 'lnmp security php-exception-privacy' "$@"
+        security_php_exception_privacy
         ;;
     --help|-h|help) show_usage; exit 0 ;;
     '') show_usage; exit "$EX_USAGE" ;;
