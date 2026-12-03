@@ -25,6 +25,22 @@ assert_eq() {
     [[ "$actual" = "$expected" ]] || fail "${label}: expected '${expected}', got '${actual}'"
 }
 
+MYSQL_VERSION_PREFIX="${TEST_TMP}/mysql-version"
+mkdir -p "${MYSQL_VERSION_PREFIX}/bin" "${MYSQL_VERSION_PREFIX}/docs"
+cat > "${MYSQL_VERSION_PREFIX}/bin/mysql" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' 'mysql  Ver 8.4.13 for Linux on x86_64 (MySQL Community Server - GPL)'
+EOF
+chmod +x "${MYSQL_VERSION_PREFIX}/bin/mysql"
+printf '%s\n' 'MySQL source 8.4.13.1' > "${MYSQL_VERSION_PREFIX}/docs/INFO_SRC"
+assert_eq 8.4.13.1 "$(_upgrade_mysql_runtime_version "$MYSQL_VERSION_PREFIX")" \
+    'MySQL security patch build metadata'
+printf '%s\n' 'MySQL source 8.4.99.1' > "${MYSQL_VERSION_PREFIX}/docs/INFO_SRC"
+assert_eq 8.4.13 "$(_upgrade_mysql_runtime_version "$MYSQL_VERSION_PREFIX")" \
+    'MySQL unrelated build metadata refusal'
+rm -f "${MYSQL_VERSION_PREFIX}/docs/INFO_SRC"
+assert_eq 8.4.13 "$(_upgrade_mysql_runtime_version "$MYSQL_VERSION_PREFIX")" \
+    'MySQL binary version fallback'
 config_value() {
     local file="$1" wanted="$2" line key value
     while IFS= read -r line || [[ -n "$line" ]]; do

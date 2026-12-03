@@ -11,6 +11,31 @@ _upgrade_state_or_empty() {
     read_installed_version "$1" 2>/dev/null || true
 }
 
+_upgrade_mysql_runtime_version() {
+    local prefix="${1:-/usr/local/mysql}" output binary_version metadata_version=""
+    [[ -x "${prefix}/bin/mysql" ]] || return 0
+
+    output=$("${prefix}/bin/mysql" --version 2>/dev/null || true)
+    binary_version=$(printf '%s\n' "$output" \
+        | sed -n 's/.*[[:space:]]Ver[[:space:]]\([0-9][0-9.]*\).*/\1/p')
+    [[ -n "$binary_version" ]] || return 0
+
+    if [[ -r "${prefix}/docs/INFO_SRC" ]]; then
+        metadata_version=$(sed -n 's/^MySQL source \([0-9][0-9.]*\)$/\1/p' \
+            "${prefix}/docs/INFO_SRC" | head -n 1)
+    fi
+    if [[ "$metadata_version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+        case "$metadata_version" in
+            "$binary_version"|"$binary_version".[0-9]*)
+                printf '%s' "$metadata_version"
+                return 0
+                ;;
+        esac
+    fi
+
+    printf '%s' "$binary_version"
+}
+
 _upgrade_runtime_version() {
     local component="$1" output=""
     case "$component" in
@@ -30,8 +55,7 @@ _upgrade_runtime_version() {
                     -e 's/.* Distrib \([0-9][0-9.]*\).*/\1/p' \
                     -e 's/.* from \([0-9][0-9.]*\)-MariaDB.*/\1/p'
             elif [[ -x /usr/local/mysql/bin/mysql ]]; then
-                output=$(/usr/local/mysql/bin/mysql --version 2>/dev/null || true)
-                printf '%s\n' "$output" | sed -n 's/.*[[:space:]]Ver[[:space:]]\([0-9][0-9.]*\).*/\1/p'
+                _upgrade_mysql_runtime_version /usr/local/mysql
             fi
             ;;
         redis)

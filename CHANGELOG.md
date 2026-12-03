@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.28 — 2026-12-03
+
+### MySQL Security Patch Build Detection
+
+- Read Oracle's packaged MySQL source version from `docs/INFO_SRC` when the
+  client and server binaries expose only the base version.
+- Accept metadata only when it is the same version or a numeric build suffix
+  of the runtime binary version, preventing unrelated metadata from masking an
+  outdated installation.
+
 ## v1.7.27 — 2026-12-03
 
 ### Database-Dependent Service Recovery
