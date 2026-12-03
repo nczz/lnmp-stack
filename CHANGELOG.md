@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.37 — 2026-12-04
+
+### Quiet Service-log Validation
+
+- Retain logrotate debug output as root-only backup evidence and print it only
+  when validation fails, avoiding successful migration output floods.
+
 ## v1.7.36 — 2026-12-04
 
 ### Existing-host Service-log Reconciliation

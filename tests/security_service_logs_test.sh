@@ -85,6 +85,9 @@ BACKUP_DIR=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/first.out")
 [[ -n "$BACKUP_DIR" && "$(cat "${BACKUP_DIR}/status")" = completed ]] \
     || fail 'completed backup lifecycle status missing'
 [[ -f "${BACKUP_DIR}/policy-1" ]] || fail 'retired policy was not backed up'
+[[ -f "${BACKUP_DIR}/logrotate-debug.log" \
+    && "$(file_mode "${BACKUP_DIR}/logrotate-debug.log")" = 600 ]] \
+    || fail 'protected logrotate validation evidence missing'
 [[ "$(wc -l < "$FAKE_LOGROTATE_LOG" | tr -d ' ')" = 1 ]] \
     || fail 'logrotate policy was not validated exactly once'
 

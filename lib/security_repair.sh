@@ -811,7 +811,15 @@ _repair_service_logs() {
             fi
         done
     fi
-    if (( apply_failed != 0 )) || ! "$rotate_bin" --debug "$rotate_conf" >/dev/null; then
+    if (( apply_failed == 0 )); then
+        if ! "$rotate_bin" --debug "$rotate_conf" \
+                > "${backup_dir}/logrotate-debug.log" 2>&1; then
+            cat "${backup_dir}/logrotate-debug.log" >&2
+            apply_failed=1
+        fi
+        chmod 0600 "${backup_dir}/logrotate-debug.log"
+    fi
+    if (( apply_failed != 0 )); then
         _restore_service_log_state "$backup_dir" \
             "${#policy_targets[@]}" "${policy_targets[@]}" "${policy_backups[@]}" \
             "${#metadata_paths[@]}" "${metadata_paths[@]}" "${metadata_values[@]}" || true
