@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tools/lnmp — Service management command
-# Usage: lnmp [--yes|-y] {start|stop|restart|reload|status|upgrade|vhost|ssl|db|firewall|addons|reset-password|kill}
+# Usage: lnmp [--yes|-y] {start|stop|restart|reload|status|upgrade|vhost|ssl|db|security|firewall|addons|reset-password|kill}
 
 # Resolve tools directory: same dir as this script, or installed location
 TOOLS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -153,6 +153,8 @@ Commands:
                         Manage certificates, vhost renewal safety, and acme.sh
   db add|del|list|import|export|repair-clients
                         Manage databases and reconcile client commands
+  security php-script-guard
+                        Reconcile existing Nginx PHP script guards transactionally
   firewall ...          Manage ufw/iptables rules
   addons ...            Manage PHP extensions and optional services
   reset-password        Reset MySQL/MariaDB root password
@@ -222,6 +224,7 @@ case "${1:-}" in
     vhost)   shift; lnmp_vhost "$@" ;;
     ssl)     shift; bash "${TOOLS_DIR}/ssl.sh" "$@" ;;
     db)      shift; bash "${TOOLS_DIR}/db.sh" "$@" ;;
+    security) shift; bash "${TOOLS_DIR}/security.sh" "$@" ;;
     firewall) shift; bash "${TOOLS_DIR}/firewall.sh" "$@" ;;
     upgrade) shift; bash "${TOOLS_DIR}/upgrade.sh" "$@" ;;
     addons)  shift; bash "${TOOLS_DIR}/addons.sh" "$@" ;;

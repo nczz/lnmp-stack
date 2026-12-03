@@ -136,6 +136,17 @@ that the requested PHP script exists before forwarding it to PHP-FPM, while the
 default HTTP server returns status 444 for unknown Host values. Managed domain
 vhosts and their explicit ACME HTTP-01 locations remain reachable.
 
+Existing installations can add the same script-existence check without
+replacing operator-owned vhosts:
+
+```bash
+lnmp --yes security php-script-guard
+```
+
+The repair changes only PHP FastCGI location blocks that have no direct or
+inherited guard. It backs up each changed file, validates the complete Nginx
+configuration, reloads only on success, and restores the originals on failure.
+
 ### PHP
 
 | Parameter | Default | Description |
@@ -402,6 +413,8 @@ Options include `--domains`, `--webroot`, `--rewrite`, `--ssl`, `--challenge`,
 
 Generated PHP locations include the shared `php_fastcgi.conf` policy, which
 returns 404 for nonexistent scripts before a request reaches PHP-FPM.
+For existing vhosts, `lnmp --yes security php-script-guard` applies the same
+guard transactionally without replacing unrelated directives.
 
 ## SSL Certificate Management
 

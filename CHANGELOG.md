@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.31 — 2026-12-04
+
+### Existing-vhost PHP Script Guards
+
+- Add an idempotent `lnmp security php-script-guard` repair that protects only
+  unguarded PHP FastCGI locations while preserving PATH_INFO and custom guards.
+- Back up every changed vhost, validate and reload Nginx transactionally, and
+  restore the original files when validation or reload fails.
+
 ## v1.7.30 — 2026-12-04
 
 ### Redis 8.12 Standalone Installation

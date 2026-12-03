@@ -24,6 +24,8 @@ jobs:
         run: bash tests/ssl_test.sh
       - name: Database client behavior
         run: bash tests/db_client_test.sh
+      - name: Existing-install security repair
+        run: bash tests/security_repair_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
       - name: Firewall behavior
@@ -48,6 +50,8 @@ jobs:
         run: bash tests/ssl_test.sh
       - name: Database client behavior
         run: bash tests/db_client_test.sh
+      - name: Existing-install security repair
+        run: bash tests/security_repair_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
       - name: Firewall behavior
