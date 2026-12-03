@@ -409,6 +409,65 @@ if _upgrade_service_owned nginx "$EXPECTED_SERVICE_BIN" >/dev/null 2>&1; then
 fi
 unset -f systemctl
 unset LNMP_UPGRADE_PROC_ROOT LNMP_NGINX_PID_FILE
+
+(
+    declare -a SIGNALS=()
+    kill() {
+        SIGNALS+=("$*")
+        return 0
+    }
+    _upgrade_wait_for_process_exit() {
+        [[ "$1" = 101 ]]
+    }
+    _upgrade_nginx_has_live_worker() {
+        [[ "$1" = 202 ]]
+    }
+    _upgrade_nginx_retire_old_master 101 202 \
+        || fail 'Nginx old master must retire after a normal graceful drain'
+    assert_eq '-QUIT 101|-0 202' "$(IFS='|'; printf '%s' "${SIGNALS[*]}")" \
+        'Nginx normal drain signals'
+) || exit 1
+
+(
+    declare -a SIGNALS=()
+    WAIT_CALLS=0
+    kill() {
+        SIGNALS+=("$*")
+        return 0
+    }
+    _upgrade_wait_for_process_exit() {
+        WAIT_CALLS=$((WAIT_CALLS + 1))
+        ((WAIT_CALLS >= 2))
+    }
+    _upgrade_nginx_has_live_worker() {
+        [[ "$1" = 202 ]]
+    }
+    _upgrade_nginx_retire_old_master 101 202 \
+        || fail 'Nginx old master must be terminated after its graceful drain timeout'
+    assert_eq '-QUIT 101|-0 202|-TERM 101|-0 202' \
+        "$(IFS='|'; printf '%s' "${SIGNALS[*]}")" \
+        'Nginx timed-out drain signals'
+) || exit 1
+
+(
+    declare -a SIGNALS=()
+    kill() {
+        SIGNALS+=("$*")
+        return 0
+    }
+    _upgrade_wait_for_process_exit() {
+        return 1
+    }
+    _upgrade_nginx_has_live_worker() {
+        return 1
+    }
+    if _upgrade_nginx_retire_old_master 101 202 >/dev/null 2>&1; then
+        fail 'Nginx must not terminate the old generation when the new generation has no live worker'
+    fi
+    assert_eq '-QUIT 101|-0 202' "$(IFS='|'; printf '%s' "${SIGNALS[*]}")" \
+        'Nginx unhealthy replacement signals'
+) || exit 1
+
 ATOMIC_SOURCE="${TEST_TMP}/atomic-source"
 ATOMIC_DEST="${TEST_TMP}/atomic-destination"
 printf 'old\n' > "$ATOMIC_DEST"

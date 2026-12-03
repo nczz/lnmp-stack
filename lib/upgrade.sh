@@ -571,13 +571,38 @@ _upgrade_wait_for_nginx_new_master() {
 }
 
 _upgrade_wait_for_process_exit() {
-    local pid="$1" i timeout="${LNMP_NGINX_DRAIN_TIMEOUT:-120}"
+    local pid="$1" i timeout="${2:-${LNMP_NGINX_DRAIN_TIMEOUT:-120}}"
     [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || return 1
     for ((i = 0; i < timeout; i++)); do
         kill -0 "$pid" 2>/dev/null || return 0
         sleep 1
     done
     return 1
+}
+
+_upgrade_nginx_has_live_worker() {
+    local master_pid="$1"
+    pgrep -P "$master_pid" -f '^nginx: worker process$' >/dev/null 2>&1
+}
+
+_upgrade_nginx_retire_old_master() {
+    local old_pid="$1" new_pid="$2"
+    local force_timeout="${LNMP_NGINX_FORCE_DRAIN_TIMEOUT:-30}"
+    [[ "$force_timeout" =~ ^[1-9][0-9]*$ ]] || return 1
+    kill -QUIT "$old_pid" || return 1
+    if ! _upgrade_wait_for_process_exit "$old_pid"; then
+        kill -0 "$new_pid" 2>/dev/null \
+            && _upgrade_nginx_has_live_worker "$new_pid" \
+            || return 1
+        log_warn "Old Nginx master ${old_pid} exceeded the graceful drain timeout; terminating only the old generation."
+        kill -TERM "$old_pid" || return 1
+        if ! _upgrade_wait_for_process_exit "$old_pid" "$force_timeout"; then
+            kill -KILL "$old_pid" || return 1
+            _upgrade_wait_for_process_exit "$old_pid" 10 || return 1
+        fi
+    fi
+    kill -0 "$new_pid" 2>/dev/null \
+        && _upgrade_nginx_has_live_worker "$new_pid"
 }
 _upgrade_recover_nginx_deleted_master() {
     local expected="$1" pid pid_file actual expected_real new_pid='' new_actual
@@ -1568,7 +1593,7 @@ _upgrade_restore_config_tree() {
 
 _upgrade_nginx() {
     local backup_root backup_bin live_bin candidate old_live pid_file active_config active_manifest
-    local old_pid new_pid='' activated=0 old_workers_stopped=0
+    local old_pid new_pid='' activated=0 old_workers_stopped=0 old_shutdown_started=0
     live_bin=/usr/local/nginx/sbin/nginx
     candidate="${live_bin}.new"
     old_live="${live_bin}.lnmp-old"
@@ -1623,30 +1648,34 @@ _upgrade_nginx() {
                 && new_pid=$(_upgrade_wait_for_nginx_new_master "$pid_file" "$old_pid") \
                 && [[ "$("$live_bin" -v 2>&1)" = "nginx version: nginx/${NGINX_VER}" ]] \
                 && kill -0 "$new_pid" 2>/dev/null \
+                && _upgrade_nginx_has_live_worker "$new_pid" \
                 && "$live_bin" -t -p /usr/local/nginx/ -c conf/nginx.conf; then
                 kill -WINCH "$old_pid" && old_workers_stopped=1
                 sleep 2
                 if kill -0 "$new_pid" 2>/dev/null \
-                    && "$live_bin" -t -p /usr/local/nginx/ -c conf/nginx.conf \
-                    && kill -QUIT "$old_pid" \
-                    && _upgrade_wait_for_process_exit "$old_pid" \
-                    && kill -0 "$new_pid" 2>/dev/null; then
-                    rm -f -- "$old_live"
-                    ln -sf "$live_bin" /usr/bin/nginx
-                    record_installed_version NGINX "$NGINX_VER"
-                    if [[ "${Enable_Nginx_Openssl}" = y ]]; then
-                        record_installed_version OPENSSL "$OPENSSL_TARGET_LABEL"
+                    && _upgrade_nginx_has_live_worker "$new_pid" \
+                    && "$live_bin" -t -p /usr/local/nginx/ -c conf/nginx.conf; then
+                    old_shutdown_started=1
+                    if _upgrade_nginx_retire_old_master "$old_pid" "$new_pid" \
+                        && kill -0 "$new_pid" 2>/dev/null \
+                        && _upgrade_nginx_has_live_worker "$new_pid"; then
+                        rm -f -- "$old_live"
+                        ln -sf "$live_bin" /usr/bin/nginx
+                        record_installed_version NGINX "$NGINX_VER"
+                        if [[ "${Enable_Nginx_Openssl}" = y ]]; then
+                            record_installed_version OPENSSL "$OPENSSL_TARGET_LABEL"
+                        fi
+                        [[ "${Memory_Allocator}" = jemalloc ]] \
+                            && record_installed_version JEMALLOC "$JEMALLOC_VER"
+                        [[ "${Enable_Nginx_Lua}" = y ]] && {
+                            record_installed_version LUAJIT "$LUAJIT_VER"
+                            record_installed_version LUA_NGINX_MODULE "$LUA_NGINX_MODULE_VER"
+                            record_installed_version NGX_DEVEL_KIT "$NGX_DEVEL_KIT_VER"
+                        }
+                        _upgrade_mark_backup "$backup_root" completed
+                        log_ok "Nginx hot upgrade deployed without closing listening sockets. Previous binary: ${backup_bin}"
+                        return 0
                     fi
-                    [[ "${Memory_Allocator}" = jemalloc ]] \
-                        && record_installed_version JEMALLOC "$JEMALLOC_VER"
-                    [[ "${Enable_Nginx_Lua}" = y ]] && {
-                        record_installed_version LUAJIT "$LUAJIT_VER"
-                        record_installed_version LUA_NGINX_MODULE "$LUA_NGINX_MODULE_VER"
-                        record_installed_version NGX_DEVEL_KIT "$NGX_DEVEL_KIT_VER"
-                    }
-                    _upgrade_mark_backup "$backup_root" completed
-                    log_ok "Nginx hot upgrade deployed without closing listening sockets. Previous binary: ${backup_bin}"
-                    return 0
                 fi
             fi
         fi
@@ -1655,13 +1684,15 @@ _upgrade_nginx() {
     log_err "Nginx hot upgrade failed; restoring the previous binary and master."
     _upgrade_restore_config_tree "${backup_root}/nginx-conf" /usr/local/nginx/conf \
         || log_err "Cannot restore the previous Nginx configuration tree."
+    _upgrade_restore_version_state "$backup_root"
+    _upgrade_restore_nginx_runtime_libs "$backup_root"
     if [[ $activated -eq 1 ]]; then
         if [[ -n "$new_pid" ]]; then
             kill -QUIT "$new_pid" 2>/dev/null || true
-            _upgrade_wait_for_process_exit "$new_pid" || true
-        fi
-        if [[ $old_workers_stopped -eq 1 ]] && kill -0 "$old_pid" 2>/dev/null; then
-            kill -HUP "$old_pid" 2>/dev/null || true
+            _upgrade_wait_for_process_exit "$new_pid" 30 || {
+                kill -TERM "$new_pid" 2>/dev/null || true
+                _upgrade_wait_for_process_exit "$new_pid" 10 || true
+            }
         fi
         if [[ -e "$old_live" ]]; then
             rm -f -- "$live_bin"
@@ -1669,17 +1700,22 @@ _upgrade_nginx() {
         else
             _upgrade_install_file_atomically "$backup_bin" "$live_bin" || true
         fi
+        if [[ $old_shutdown_started -eq 1 ]]; then
+            systemctl restart nginx >/dev/null 2>&1 || true
+            old_pid=$(_upgrade_nginx_master_pid || true)
+        elif [[ $old_workers_stopped -eq 1 ]] && kill -0 "$old_pid" 2>/dev/null; then
+            kill -HUP "$old_pid" 2>/dev/null || true
+        fi
     else
         rm -f -- "$candidate"
     fi
-    _upgrade_restore_version_state "$backup_root"
-    _upgrade_restore_nginx_runtime_libs "$backup_root"
     if ! kill -0 "$old_pid" 2>/dev/null; then
         "$live_bin" -p /usr/local/nginx/ -c conf/nginx.conf >/dev/null 2>&1 || true
         old_pid=$(_upgrade_nginx_master_pid || true)
     fi
     if [[ "$old_pid" =~ ^[1-9][0-9]*$ ]] \
         && kill -0 "$old_pid" 2>/dev/null \
+        && _upgrade_nginx_has_live_worker "$old_pid" \
         && "$live_bin" -t -p /usr/local/nginx/ -c conf/nginx.conf >/dev/null 2>&1; then
         _upgrade_mark_backup "$backup_root" rolled-back
         _upgrade_rollback_ok Nginx "$backup_bin"

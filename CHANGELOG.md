@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.29 — 2026-12-03
+
+### Nginx Hot-Upgrade Drain Safety
+
+- Keep the verified new Nginx generation serving when old workers exceed the
+  graceful-drain timeout, then terminate only the stale old generation.
+- Require a live worker before accepting a new generation or a rollback as
+  healthy.
+- Restart the restored binary on failures that occur after the old master has
+  entered irreversible graceful shutdown, preventing an active-but-unavailable
+  service with no listening workers.
+
 ## v1.7.28 — 2026-12-03
 
 ### MySQL Security Patch Build Detection
