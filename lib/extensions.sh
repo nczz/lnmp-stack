@@ -213,14 +213,14 @@ install_redis_server() {
     download_src "Redis" "$REDIS_URL" "$REDIS_SHA256"
     tar_cd "redis-${REDIS_VER}.tar.gz" "redis-${REDIS_VER}"
 
-    # Redis 8.10's default target builds Redis Stack modules. This project
-    # deploys the standalone server, so select the upstream core-only target.
+    # Redis 8.10 and later route top-level build/install through bundled
+    # Redis Stack modules. Build and install only the standalone core.
     make -j"$(nproc)" build redis 2>&1 | tee -a "$LOG_FILE"
     [[ ${PIPESTATUS[0]} -eq 0 ]] || die "Redis build failed"
     if [[ "$mode" = 'upgrade' ]]; then
         systemctl stop redis || die "Cannot stop Redis for deployment."
     fi
-    make PREFIX=/usr/local/redis install 2>&1 | tee -a "$LOG_FILE"
+    make -C src PREFIX=/usr/local/redis install 2>&1 | tee -a "$LOG_FILE"
     [[ ${PIPESTATUS[0]} -eq 0 ]] || die "Redis installation failed"
 
     if [[ "$mode" = 'install' ]]; then

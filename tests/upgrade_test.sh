@@ -696,6 +696,23 @@ assert_eq 3 "$(find "$LNMP_UPGRADE_BACKUP_DIR" -name status -exec grep -l '^comp
     || fail 'pending rollback backup must never be pruned'
 unset LNMP_UPGRADE_BACKUP_DIR LNMP_UPGRADE_BACKUP_DAYS LNMP_UPGRADE_BACKUP_RETAIN
 
+export REDIS_INSTALL_MAKE_CALLS="${TEST_TMP}/redis-install-make-calls"
+(
+    nproc() { printf '2\n'; }
+    make() { printf '%s\n' "$*" >> "$REDIS_INSTALL_MAKE_CALLS"; }
+    systemctl() { [[ "$*" = 'stop redis' ]]; }
+    download_src() { :; }
+    tar_cd() { :; }
+    record_installed_version() { :; }
+    log_info() { :; }
+    log_ok() { :; }
+    ln() { :; }
+    install_redis_server upgrade
+)
+assert_eq $'-j2 build redis\n-C src PREFIX=/usr/local/redis install' \
+    "$(cat "$REDIS_INSTALL_MAKE_CALLS")" \
+    'Redis standalone core build and install targets'
+
 cat > "${TEST_TMP}/redis-cli" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$REDIS_ARGS_FILE"

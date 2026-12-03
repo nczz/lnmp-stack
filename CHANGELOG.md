@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.30 — 2026-12-04
+
+### Redis 8.12 Standalone Installation
+
+- Install Redis from its source-directory core target so Redis 8.12 upgrades
+  do not invoke the top-level Redis Stack module deployment or require its
+  optional Rust and Python toolchains.
+
 ## v1.7.29 — 2026-12-03
 
 ### Nginx Hot-Upgrade Drain Safety
