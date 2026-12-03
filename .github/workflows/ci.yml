@@ -27,7 +27,7 @@ jobs:
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
       - name: Firewall behavior
-        run: bash tests/firewall_test.sh
+        run: sudo bash tests/firewall_test.sh
 
   ubuntu-compatibility:
     runs-on: ubuntu-24.04
