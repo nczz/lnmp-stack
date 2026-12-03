@@ -14,18 +14,21 @@ source "${LNMP_DIR}/lib/security_repair.sh"
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp security {php-script-guard|unknown-host}
+  lnmp security {php-script-guard|unknown-host|service-logs}
 
 Commands:
   php-script-guard  Add a 404 existence guard only to unguarded PHP FastCGI
                     location blocks, then test and reload Nginx transactionally.
   unknown-host      Replace only the default HTTP/TLS servers with rejecting
                     catch-alls, creating the default TLS certificate if absent.
+  service-logs      Restrict active service logs and install daily 365-day
+                    rotation, replacing only single-purpose overlapping policy.
 
-Each command backs up changed files under /var/backups/lnmp, validates the
-complete Nginx configuration, reloads only on success, and restores the
-original state if validation or reload fails. PHP script repair preserves
-existing vhost behavior and inherited PATH_INFO guards.
+Each command backs up changed files under /var/backups/lnmp and validates the
+affected configuration before completion. Nginx repairs reload only after a
+successful complete configuration test and restore originals after failure.
+Service-log repair preserves file contents and operator policies that manage
+anything outside /home/wwwlogs.
 EOF
 }
 
@@ -53,6 +56,14 @@ case "${1:-}" in
         esac
         reject_extra_args 'lnmp security unknown-host' "$@"
         security_unknown_host
+        ;;
+    service-logs)
+        shift
+        case "${1:-}" in
+            --help|-h|help) echo 'Usage: lnmp security service-logs'; exit 0 ;;
+        esac
+        reject_extra_args 'lnmp security service-logs' "$@"
+        security_service_logs
         ;;
     --help|-h|help) show_usage; exit 0 ;;
     '') show_usage; exit "$EX_USAGE" ;;

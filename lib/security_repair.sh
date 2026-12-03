@@ -518,3 +518,313 @@ security_unknown_host() {
     check_root
     _repair_unknown_host_rejection
 }
+
+_security_stat_identity() {
+    local path="$1"
+
+    stat -c '%u|%g|%a' "$path" 2>/dev/null \
+        || stat -f '%u|%g|%Lp' "$path"
+}
+
+_security_resolve_uid() {
+    case "$1" in
+        ''|*[!0-9]*) id -u "$1" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+_security_resolve_gid() {
+    case "$1" in
+        ''|*[!0-9]*)
+            getent group "$1" | awk -F: 'NR == 1 { print $3 }'
+            ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+_service_log_policy_is_single_glob() {
+    local policy="$1" expected="$2"
+
+    awk -v expected="$expected" '
+        {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            sub(/[[:space:]]+$/, "", line)
+            if (line == "" || line ~ /^#/) {
+                next
+            }
+            if (!opened) {
+                if (line != expected " {") {
+                    exit 1
+                }
+                opened = 1
+                next
+            }
+            if (closed || line ~ /^include([[:space:]]|$)/ || line ~ /^\//) {
+                exit 1
+            }
+            if (line == "}") {
+                closed = 1
+            }
+        }
+        END {
+            if (!opened || !closed) {
+                exit 1
+            }
+        }
+    ' "$policy"
+}
+
+_restore_service_log_state() {
+    local backup_dir="$1"
+    shift
+    local count="$1"
+    shift
+    local -a policy_targets=("${@:1:count}")
+    shift "$count"
+    local -a policy_backups=("${@:1:count}")
+    shift "$count"
+    local metadata_count="$1"
+    shift
+    local -a metadata_paths=("${@:1:metadata_count}")
+    shift "$metadata_count"
+    local -a metadata_values=("${@:1:metadata_count}")
+    local index path value uid gid mode
+
+    for (( index = count - 1; index >= 0; index-- )); do
+        path="${policy_targets[$index]}"
+        value="${policy_backups[$index]}"
+        if [[ "$value" = ABSENT ]]; then
+            rm -f -- "$path"
+        else
+            cp -p -- "$value" "$path"
+        fi
+    done
+
+    for (( index = metadata_count - 1; index >= 0; index-- )); do
+        path="${metadata_paths[$index]}"
+        value="${metadata_values[$index]}"
+        if [[ "$value" = ABSENT ]]; then
+            rm -f -- "$path"
+            continue
+        fi
+        IFS='|' read -r uid gid mode <<< "$value"
+        chown "${uid}:${gid}" "$path"
+        chmod "$mode" "$path"
+    done
+
+    printf 'rolled-back\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf 'Service log changes rolled back. Backup: %s\n' "$backup_dir" >&2
+}
+
+_repair_service_logs() {
+    local log_dir="${LNMP_LOG_DIR:-/home/wwwlogs}"
+    local rotate_dest="${LNMP_LOGROTATE_DEST:-/etc/logrotate.d/lnmp}"
+    local rotate_dir="${LNMP_LOGROTATE_DIR:-$(dirname "$rotate_dest")}"
+    local rotate_conf="${LNMP_LOGROTATE_CONF:-/etc/logrotate.conf}"
+    local rotate_template="${LNMP_LOGROTATE_TEMPLATE:-${cur_dir}/conf/logrotate/lnmp}"
+    local log_owner="${LNMP_LOG_OWNER:-www}"
+    local log_group="${LNMP_LOG_GROUP:-www}"
+    local dir_owner="${LNMP_LOG_DIR_OWNER:-root}"
+    local rotate_owner="${LNMP_LOGROTATE_OWNER:-root}"
+    local rotate_group="${LNMP_LOGROTATE_GROUP:-root}"
+    local rotate_bin="${LNMP_LOGROTATE_BIN:-logrotate}"
+    local desired_log_uid desired_log_gid desired_dir_uid desired_rotate_uid desired_rotate_gid
+    local file existing value backup_dir backup_file index needs_change=n apply_failed=0
+    local -a standard_names=(
+        access_nginx.log
+        error_nginx.log
+        php-fpm.log
+        php-fpm-slow.log
+        php_errors.log
+        php_mail.log
+    )
+    local -a log_files=() overlap_files=() policy_targets=() policy_backups=()
+    local -a metadata_paths=() metadata_values=()
+
+    [[ -d "$log_dir" && ! -L "$log_dir" ]] || {
+        printf 'Service log directory must be an existing, non-symlink directory: %s\n' "$log_dir" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -d "$rotate_dir" && ! -L "$rotate_dir" ]] || {
+        printf 'Logrotate configuration directory is unavailable: %s\n' "$rotate_dir" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -f "$rotate_template" && ! -L "$rotate_template" ]] || {
+        printf 'Service logrotate template is unavailable: %s\n' "$rotate_template" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -f "$rotate_conf" && ! -L "$rotate_conf" ]] || {
+        printf 'Main logrotate configuration is unavailable: %s\n' "$rotate_conf" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    command -v "$rotate_bin" >/dev/null 2>&1 || {
+        printf 'logrotate is unavailable: %s\n' "$rotate_bin" >&2
+        return "$EX_UNAVAILABLE"
+    }
+
+    desired_log_uid=$(_security_resolve_uid "$log_owner") || return "$EX_UNAVAILABLE"
+    desired_log_gid=$(_security_resolve_gid "$log_group") || return "$EX_UNAVAILABLE"
+    desired_dir_uid=$(_security_resolve_uid "$dir_owner") || return "$EX_UNAVAILABLE"
+    desired_rotate_uid=$(_security_resolve_uid "$rotate_owner") || return "$EX_UNAVAILABLE"
+    desired_rotate_gid=$(_security_resolve_gid "$rotate_group") || return "$EX_UNAVAILABLE"
+
+    shopt -s nullglob
+    for file in "$log_dir"/*.log; do
+        [[ -f "$file" && ! -L "$file" ]] || {
+            shopt -u nullglob
+            printf 'Refusing non-regular service log: %s\n' "$file" >&2
+            return 1
+        }
+        log_files+=("$file")
+    done
+    shopt -u nullglob
+
+    for value in "${standard_names[@]}"; do
+        file="${log_dir}/${value}"
+        for existing in "${log_files[@]}"; do
+            [[ "$existing" = "$file" ]] && continue 2
+        done
+        if [[ -e "$file" || -L "$file" ]]; then
+            printf 'Refusing non-regular service log: %s\n' "$file" >&2
+            return 1
+        fi
+        log_files+=("$file")
+    done
+
+    shopt -s nullglob
+    for file in "$rotate_dir"/*; do
+        [[ "$file" = "$rotate_dest" ]] && continue
+        if grep -Fq -- "${log_dir}/" "$file" 2>/dev/null; then
+            [[ -f "$file" && ! -L "$file" ]] || {
+                shopt -u nullglob
+                printf 'Refusing non-regular overlapping logrotate policy: %s\n' "$file" >&2
+                return 1
+            }
+            _service_log_policy_is_single_glob "$file" "${log_dir}/*.log" || {
+                shopt -u nullglob
+                printf 'Overlapping logrotate policy also manages other assets: %s\n' "$file" >&2
+                return 1
+            }
+            overlap_files+=("$file")
+        fi
+    done
+    shopt -u nullglob
+
+    if [[ -e "$rotate_dest" || -L "$rotate_dest" ]]; then
+        [[ -f "$rotate_dest" && ! -L "$rotate_dest" ]] || {
+            printf 'Refusing non-regular logrotate target: %s\n' "$rotate_dest" >&2
+            return 1
+        }
+        if ! cmp -s -- "$rotate_template" "$rotate_dest"; then
+            _service_log_policy_is_single_glob "$rotate_dest" "${log_dir}/*.log" || {
+                printf 'Existing logrotate target manages unrelated assets: %s\n' "$rotate_dest" >&2
+                return 1
+            }
+        fi
+    fi
+
+    value=$(_security_stat_identity "$log_dir") || return 1
+    [[ "$value" = "${desired_dir_uid}|${desired_log_gid}|750" ]] || needs_change=y
+    metadata_paths+=("$log_dir")
+    metadata_values+=("$value")
+
+    for file in "${log_files[@]}"; do
+        metadata_paths+=("$file")
+        if [[ -e "$file" ]]; then
+            value=$(_security_stat_identity "$file") || return 1
+            metadata_values+=("$value")
+            [[ "$value" = "${desired_log_uid}|${desired_log_gid}|640" ]] || needs_change=y
+        else
+            metadata_values+=(ABSENT)
+            needs_change=y
+        fi
+    done
+
+    if [[ ! -f "$rotate_dest" ]] || ! cmp -s -- "$rotate_template" "$rotate_dest"; then
+        needs_change=y
+    elif [[ $(_security_stat_identity "$rotate_dest") != "${desired_rotate_uid}|${desired_rotate_gid}|644" ]]; then
+        needs_change=y
+    fi
+    (( ${#overlap_files[@]} == 0 )) || needs_change=y
+
+    if [[ "$needs_change" = n ]]; then
+        printf 'Service logs and 365-day rotation are already current.\n'
+        return 0
+    fi
+
+    mkdir -p "${LNMP_BACKUP_ROOT:-/var/backups/lnmp}" || return 1
+    backup_dir=$(mktemp -d "${LNMP_BACKUP_ROOT:-/var/backups/lnmp}/$(date +%Y%m%d%H%M%S)-service-logs-XXXXXX") \
+        || return 1
+    chmod 0700 "$backup_dir"
+    : > "${backup_dir}/manifest"
+    chmod 0600 "${backup_dir}/manifest"
+
+    policy_targets+=("$rotate_dest")
+    if [[ -e "$rotate_dest" ]]; then
+        backup_file="${backup_dir}/policy-0"
+        cp -p -- "$rotate_dest" "$backup_file" || return 1
+        policy_backups+=("$backup_file")
+    else
+        policy_backups+=(ABSENT)
+    fi
+    printf '%s\t%s\n' "${policy_backups[0]}" "$rotate_dest" >> "${backup_dir}/manifest"
+
+    for file in "${overlap_files[@]}"; do
+        backup_file="${backup_dir}/policy-${#policy_targets[@]}"
+        cp -p -- "$file" "$backup_file" || return 1
+        policy_targets+=("$file")
+        policy_backups+=("$backup_file")
+        printf '%s\t%s\n' "$backup_file" "$file" >> "${backup_dir}/manifest"
+    done
+    for index in "${!metadata_paths[@]}"; do
+        printf 'metadata\t%s\t%s\n' "${metadata_values[$index]}" "${metadata_paths[$index]}" \
+            >> "${backup_dir}/manifest"
+    done
+
+    chown "${desired_dir_uid}:${desired_log_gid}" "$log_dir" \
+        && chmod 0750 "$log_dir" || apply_failed=1
+    if (( apply_failed == 0 )); then
+        for file in "${log_files[@]}"; do
+            if [[ ! -e "$file" ]] && ! : > "$file"; then
+                apply_failed=1
+                break
+            fi
+            if ! chown "${desired_log_uid}:${desired_log_gid}" "$file" \
+                    || ! chmod 0640 "$file"; then
+                apply_failed=1
+                break
+            fi
+        done
+    fi
+    if (( apply_failed == 0 )) \
+            && ! install -o "$desired_rotate_uid" -g "$desired_rotate_gid" -m 0644 \
+                "$rotate_template" "$rotate_dest"; then
+        apply_failed=1
+    fi
+    if (( apply_failed == 0 )); then
+        for file in "${overlap_files[@]}"; do
+            if ! rm -f -- "$file"; then
+                apply_failed=1
+                break
+            fi
+        done
+    fi
+    if (( apply_failed != 0 )) || ! "$rotate_bin" --debug "$rotate_conf" >/dev/null; then
+        _restore_service_log_state "$backup_dir" \
+            "${#policy_targets[@]}" "${policy_targets[@]}" "${policy_backups[@]}" \
+            "${#metadata_paths[@]}" "${metadata_paths[@]}" "${metadata_values[@]}" || true
+        return 1
+    fi
+
+    printf 'completed\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf 'Service log permissions and 365-day rotation updated.\n'
+    printf 'Backup: %s\n' "$backup_dir"
+}
+
+security_service_logs() {
+    check_root
+    _repair_service_logs
+}

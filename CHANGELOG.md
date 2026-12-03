@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.36 — 2026-12-04
+
+### Existing-host Service-log Reconciliation
+
+- Add `lnmp security service-logs` to preserve existing log contents while
+  restricting active log ownership and modes and installing the daily
+  365-day rotation policy.
+- Back up and retire only single-purpose overlapping `/home/wwwlogs/*.log`
+  policies, refuse mixed operator policies before mutation, validate the full
+  logrotate configuration, and restore metadata and policies on failure.
+
 ## v1.7.35 — 2026-12-04
 
 ### Legacy TLS Catch-all Activation

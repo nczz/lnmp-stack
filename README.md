@@ -163,6 +163,19 @@ options before activating the dedicated rejecting server.
 It also inserts the dedicated TLS catch-all include before legacy
 `vhost/*.conf` loading when that include is absent.
 
+Existing installations can migrate active service logs without replacing
+unrelated operator policies:
+
+```bash
+lnmp --yes security service-logs
+```
+
+The repair preserves log contents, restricts `/home/wwwlogs` and its active
+`.log` files, pre-creates the managed PHP/Nginx targets, and installs the
+365-day policy after a full logrotate parse. A single-purpose older policy for
+the same log glob is backed up and retired; any policy that also rotates other
+assets stops the migration before files change.
+
 ### PHP
 
 | Parameter | Default | Description |
