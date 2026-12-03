@@ -157,6 +157,9 @@ lnmp --yes security unknown-host
 This leaves every named vhost unchanged, creates a local default TLS
 certificate only when no pair exists, and uses the same backup, validation,
 reload, and rollback transaction.
+When a legacy `nginx.conf` embeds the port-80 default server, the repair removes
+only its `default_server` designation and preserves its remaining listener
+options before activating the dedicated rejecting server.
 
 ### PHP
 

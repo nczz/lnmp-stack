@@ -71,6 +71,15 @@ export LNMP_DEFAULT_TLS_TEMPLATE="${REPO_DIR}/conf/nginx/default_catch_all.conf"
 CONF_DIR="${TEST_TMP}/nginx/conf"
 BACKUP_ROOT="${TEST_TMP}/backups"
 mkdir -p "${CONF_DIR}/vhost" "${CONF_DIR}/ssl"
+cat > "${CONF_DIR}/nginx.conf" <<'EOF'
+http {
+    server {
+        listen 80 default_server reuseport;
+        server_name _;
+        root /home/wwwroot/default;
+    }
+}
+EOF
 cat > "${CONF_DIR}/vhost/default.conf" <<'EOF'
 server {
     listen 80 default_server;
@@ -87,6 +96,11 @@ cmp -s "$LNMP_DEFAULT_HTTP_TEMPLATE" "${CONF_DIR}/vhost/default.conf" \
     || fail 'HTTP rejecting default was not installed'
 cmp -s "$LNMP_DEFAULT_TLS_TEMPLATE" "${CONF_DIR}/default_catch_all.conf" \
     || fail 'TLS rejecting default was not installed'
+grep -Fq 'listen 80 reuseport;' "${CONF_DIR}/nginx.conf" \
+    || fail 'legacy HTTP listener did not retain reuseport'
+if grep -Fq 'default_server' "${CONF_DIR}/nginx.conf"; then
+    fail 'legacy HTTP listener retained default_server'
+fi
 [[ -f "${CONF_DIR}/ssl/default.crt" && -f "${CONF_DIR}/ssl/default.key" ]] \
     || fail 'default TLS certificate pair was not created'
 [[ "$(file_mode "${CONF_DIR}/ssl/default.key")" = 600 ]] || fail 'default TLS key mode is not 0600'
@@ -104,6 +118,16 @@ grep -Fq 'already current' "${TEST_TMP}/second.out" || fail 'idempotent status m
 ROLLBACK_CONF="${TEST_TMP}/rollback/conf"
 ROLLBACK_BACKUPS="${TEST_TMP}/rollback/backups"
 mkdir -p "${ROLLBACK_CONF}/vhost" "${ROLLBACK_CONF}/ssl"
+cat > "${ROLLBACK_CONF}/nginx.conf" <<'EOF'
+http {
+    server {
+        listen 80 default_server;
+        server_name _;
+        return 200;
+    }
+}
+EOF
+cp "${ROLLBACK_CONF}/nginx.conf" "${TEST_TMP}/rollback-nginx.before"
 cat > "${ROLLBACK_CONF}/vhost/default.conf" <<'EOF'
 server {
     listen 80 default_server;
@@ -121,6 +145,8 @@ if _repair_unknown_host_rejection > "${TEST_TMP}/rollback.out" 2> "${TEST_TMP}/r
 fi
 cmp -s "${TEST_TMP}/rollback.before" "${ROLLBACK_CONF}/vhost/default.conf" \
     || fail 'original HTTP default was not restored'
+cmp -s "${TEST_TMP}/rollback-nginx.before" "${ROLLBACK_CONF}/nginx.conf" \
+    || fail 'legacy default listener was not restored'
 [[ ! -e "${ROLLBACK_CONF}/default_catch_all.conf" ]] \
     || fail 'new TLS catch-all remained after rollback'
 [[ ! -e "${ROLLBACK_CONF}/ssl/default.crt" && ! -e "${ROLLBACK_CONF}/ssl/default.key" ]] \

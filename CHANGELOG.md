@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.34 — 2026-12-04
+
+### Legacy Inline Default-listener Migration
+
+- Demote the legacy HTTP default listener embedded in `nginx.conf` before
+  installing the dedicated rejecting server, preserving options such as
+  `reuseport` and rolling back both files together if validation fails.
+
 ## v1.7.33 — 2026-12-04
 
 ### Existing-host Default-server Reconciliation

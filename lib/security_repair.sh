@@ -267,6 +267,33 @@ _restore_unknown_host_files() {
     return 0
 }
 
+_rewrite_legacy_http_default_listener() {
+    local source_file="$1" output_file="$2"
+
+    if ! awk '
+        /^[[:space:]]*listen[[:space:]]+(0\.0\.0\.0:)?80[[:space:]]/ && /default_server/ {
+            if ($0 !~ /^[[:space:]]*listen[[:space:]]+(0\.0\.0\.0:)?80([[:space:]]+(default_server|reuseport))*[[:space:]]*;[[:space:]]*$/) {
+                exit 3
+            }
+            count++
+            if (count > 1) {
+                exit 4
+            }
+            line = $0
+            sub(/[[:space:]]+default_server/, "", line)
+            print line
+            next
+        }
+        { print }
+    ' "$source_file" > "$output_file"; then
+        return 1
+    fi
+
+    if [[ -s "$source_file" ]] && [[ $(tail -c 1 "$source_file" | wc -l) -eq 0 ]]; then
+        truncate -s -1 "$output_file"
+    fi
+}
+
 _repair_unknown_host_rejection() {
     local conf_dir="${LNMP_NGINX_CONF_DIR:-/usr/local/nginx/conf}"
     local nginx_bin="${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
@@ -280,8 +307,9 @@ _repair_unknown_host_rejection() {
     local tls_target="${conf_dir}/default_catch_all.conf"
     local cert_target="${conf_dir}/ssl/default.crt"
     local key_target="${conf_dir}/ssl/default.key"
-    local backup_dir backup_file item source target mode cert_tmp='' spec
-    local changed_count=0
+    local nginx_conf="${conf_dir}/nginx.conf"
+    local backup_dir backup_file item source target mode cert_tmp='' spec legacy_tmp=''
+    local changed_count=0 legacy_changed=n
     local -a restore_items=()
 
     [[ -x "$nginx_bin" ]] || {
@@ -320,20 +348,63 @@ _repair_unknown_host_rejection() {
         return 1
     }
 
-    if [[ -f "$http_target" && -f "$tls_target" ]] \
+    if [[ -f "$nginx_conf" ]]; then
+        legacy_tmp=$(mktemp) || return 1
+        if ! _rewrite_legacy_http_default_listener "$nginx_conf" "$legacy_tmp"; then
+            rm -f -- "$legacy_tmp"
+            printf 'Cannot safely demote the legacy HTTP default listener in %s.\n' "$nginx_conf" >&2
+            return 1
+        fi
+        if ! cmp -s -- "$nginx_conf" "$legacy_tmp"; then
+            legacy_changed=y
+        fi
+    fi
+
+    if [[ "$legacy_changed" = n ]] \
+            && [[ -f "$http_target" && -f "$tls_target" ]] \
             && cmp -s -- "$http_template" "$http_target" \
             && cmp -s -- "$tls_template" "$tls_target" \
             && [[ -f "$cert_target" && -f "$key_target" ]]; then
+        rm -f -- "$legacy_tmp"
         printf 'Unknown-host rejection is already current.\n'
         return 0
     fi
 
-    mkdir -p "$backup_root" || return 1
-    backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-nginx-unknown-host-XXXXXX") \
-        || return 1
+    if ! mkdir -p "$backup_root"; then
+        rm -f -- "$legacy_tmp"
+        return 1
+    fi
+    if ! backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-nginx-unknown-host-XXXXXX"); then
+        rm -f -- "$legacy_tmp"
+        return 1
+    fi
     chmod 0700 "$backup_dir"
     : > "${backup_dir}/manifest"
     chmod 0600 "${backup_dir}/manifest"
+
+    if [[ "$legacy_changed" = y ]]; then
+        [[ -f "$nginx_conf" && ! -L "$nginx_conf" ]] || {
+            rm -f -- "$legacy_tmp"
+            printf 'Refusing non-regular main Nginx configuration: %s\n' "$nginx_conf" >&2
+            return 1
+        }
+        backup_file="${backup_dir}/file-${#restore_items[@]}"
+        if ! cp -p -- "$nginx_conf" "$backup_file"; then
+            rm -f -- "$legacy_tmp"
+            return 1
+        fi
+        item="${backup_file}|${nginx_conf}"
+        restore_items+=("$item")
+        printf '%s\t%s\n' "$backup_file" "$nginx_conf" >> "${backup_dir}/manifest"
+        if ! cat "$legacy_tmp" > "$nginx_conf"; then
+            rm -f -- "$legacy_tmp"
+            _restore_unknown_host_files "$nginx_bin" "$systemctl_bin" "$nginx_service" \
+                "$backup_dir" "${restore_items[@]}" || true
+            return 1
+        fi
+        changed_count=$((changed_count + 1))
+    fi
+    rm -f -- "$legacy_tmp"
 
     for spec in \
             "${http_template}|${http_target}|0644" \
