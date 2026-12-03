@@ -279,21 +279,28 @@ _install_mariadb() {
 _deploy_mysql_conf() {
     local db_dir="$1"
     local tz="${Timezone:-UTC}"
+    local conf_dest="${MYSQL_CONF_DEST:-/etc/my.cnf}"
+    local mysqlx_bind=''
+
+    # MySQL X Protocol has a separate listener. MariaDB does not recognize
+    # this option, so render it only for fresh Oracle MySQL installations.
+    [[ "${DB_Type}" = mysql ]] && mysqlx_bind='mysqlx-bind-address = 127.0.0.1'
 
     # MySQL requires UTC offset format for default-time-zone before timezone tables are loaded
     # Convert named timezone to offset using system date command
     local tz_offset
     tz_offset=$(TZ="$tz" date +%:z 2>/dev/null || echo "+00:00")
 
+    mkdir -p "$(dirname "$conf_dest")"
     sed -e "s|{{DATA_DIR}}|${db_dir}|g" \
         -e "s|{{INNODB_BUFFER_POOL}}|${MYSQL_INNODB_BUFFER_POOL}M|g" \
         -e "s|{{MAX_CONNECTIONS}}|${MYSQL_MAX_CONNECTIONS}|g" \
         -e "s|{{TIMEZONE}}|${tz_offset}|g" \
-        "${cur_dir}/conf/mysql/my.cnf" > /etc/my.cnf
-    chmod 0644 /etc/my.cnf
+        -e "s|{{MYSQLX_BIND_ADDRESS}}|${mysqlx_bind}|g" \
+        "${cur_dir}/conf/mysql/my.cnf" > "$conf_dest"
+    chmod 0644 "$conf_dest"
 
-
-    log_info "MySQL config deployed (buffer_pool=${MYSQL_INNODB_BUFFER_POOL}M, max_conn=${MYSQL_MAX_CONNECTIONS}, tz=${tz_offset})"
+    log_info "MySQL config deployed (buffer_pool=${MYSQL_INNODB_BUFFER_POOL}M, max_conn=${MYSQL_MAX_CONNECTIONS}, tz=${tz_offset}, bind=127.0.0.1)"
 }
 
 _load_mysql_tz() {

@@ -24,6 +24,8 @@ jobs:
         run: bash tests/ssl_test.sh
       - name: Database client behavior
         run: bash tests/db_client_test.sh
+      - name: Fresh-install security baseline
+        run: bash tests/security_baseline_test.sh
 
   ubuntu-compatibility:
     runs-on: ubuntu-24.04
@@ -37,13 +39,15 @@ jobs:
       - name: Install test runtime
         run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash coreutils grep sed gawk util-linux openssl
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash coreutils grep sed gawk util-linux openssl logrotate
       - name: Upgrade behavior
         run: bash tests/upgrade_test.sh
       - name: SSL behavior
         run: bash tests/ssl_test.sh
       - name: Database client behavior
         run: bash tests/db_client_test.sh
+      - name: Fresh-install security baseline
+        run: bash tests/security_baseline_test.sh
       - name: OS detection
         env:
           EXPECTED_UBUNTU: ${{ matrix.ubuntu }}

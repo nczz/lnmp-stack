@@ -267,16 +267,22 @@ EOF
 }
 
 _enforce_php_security_baseline() {
-    local security_ini='/usr/local/php/etc/php.d/99-lnmp-security.ini'
-    mkdir -p /usr/local/php/etc/php.d
+    local config_dir="${PHP_CONFIG_DEST_DIR:-/usr/local/php/etc}"
+    local php_bin="${PHP_CONFIG_PHP_BIN:-/usr/local/php/bin/php}"
+    local security_ini="${config_dir}/php.d/99-lnmp-security.ini"
+    mkdir -p "${config_dir}/php.d"
     cat > "$security_ini" <<'EOF'
 ; Defense in depth for session upload handling. PHP 8.4.28 contains the complete
 ; CVE-2026-115560 fix, but LNMP does not enable upload-progress state by default.
 session.upload_progress.enabled=0
+
+; Keep function arguments, including credentials and tokens, out of production
+; exception traces. Exception messages and call locations remain available.
+zend.exception_ignore_args=On
 EOF
-    if ! /usr/local/php/bin/php -r \
-        'exit(ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);'; then
-        die "PHP security baseline verification failed: session upload progress is enabled."
+    if ! "$php_bin" -r \
+        'exit(ini_get("session.upload_progress.enabled") === "0" && ini_get("zend.exception_ignore_args") === "1" ? 0 : 1);'; then
+        die "PHP security baseline verification failed."
     fi
 }
 

@@ -275,6 +275,13 @@ grep -Fq 'listen 443 ssl;' "${VHOST_TEST_DIR}/conf/vhost.example.com.conf" \
 assert_eq 2 \
     "$(grep -Fc 'location ^~ /.well-known/acme-challenge/' "${VHOST_TEST_DIR}/conf/vhost.example.com.conf")" \
     'new vhost HTTP and HTTPS ACME challenge locations'
+assert_eq 2 \
+    "$(grep -Fc 'include php_fastcgi.conf;' "${VHOST_TEST_DIR}/conf/vhost.example.com.conf")" \
+    'HTTP and HTTPS shared PHP FastCGI policy'
+if grep -Fq 'fastcgi_pass unix:/tmp/php-cgi.sock;' \
+        "${VHOST_TEST_DIR}/conf/vhost.example.com.conf"; then
+    fail 'generated vhosts must not duplicate the shared PHP FastCGI policy'
+fi
 if grep -Fq 'return 301 https' "${VHOST_TEST_DIR}/conf/vhost.example.com.conf"; then
     fail 'vhost without --redirect must not force an HTTP redirect'
 fi

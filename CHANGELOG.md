@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.23 — 2026-12-03
+
+### Fresh-install Production Security Baseline
+
+- Share one PHP FastCGI policy across generated HTTP and HTTPS vhosts and
+  reject nonexistent scripts before PHP-FPM execution.
+- Return status 444 for unknown plain-HTTP Host values, matching the existing
+  unknown-host TLS rejection without changing managed vhosts or ACME paths.
+- Provision writable, non-public Nginx and PHP logs plus daily log rotation
+  with a 365-day retention ceiling and daemon-safe reopen signals.
+- Bind fresh MySQL and MariaDB classic listeners to IPv4 loopback and bind the
+  MySQL-only X Protocol listener separately, without rewriting existing
+  operator-owned database configuration.
+- Hide function arguments from production PHP exception traces through the
+  fresh-install managed security overlay.
+- Add regression coverage across the supported Ubuntu matrix for rendered
+  vhosts, unknown-host rejection, database engine compatibility, log
+  permissions and retention, and the PHP security overlay.
+
 ## v1.7.22 — 2026-11-30
 
 ### Live Website Backup Reliability

@@ -12,7 +12,7 @@ All software compiled from source or installed via official binaries — no thir
 - **System hardening** — TCP BBR, sysctl tuning, journald log limits, swap auto-creation
 - **Modern MIME types** — Installation-managed Nginx `mime.types` includes `.mjs`, `.webmanifest`, `.wasm`, source maps, JSON-LD, modern images, fonts, audio, and video
 - **Timezone unified** — Single `Timezone` setting applied across system, PHP, and MySQL
-- **IP protection** — Auto-generated catch-all server block prevents SSL certificate leakage via IP access
+- **Unknown-host rejection** — HTTP requests return 444 and TLS handshakes are rejected unless the Host matches a managed virtual host
 - **PHP extension framework** — Registry-based PECL extension compilation
 - **Batch extension install** — Pre-configure extensions in config, built automatically during installation
 - **Tools included** — Composer and WP-CLI are installed by default; Docker can be enabled in config
@@ -116,6 +116,12 @@ official MySQL 8.4 binary client tools still require `libncurses.so.5` and
 the default `DB_Type='mariadb'` for Ubuntu 26.04. MySQL remains available for
 older supported Ubuntu releases where its binary dependencies can be satisfied.
 
+Fresh database installations bind the classic MySQL/MariaDB listener to
+`127.0.0.1`. Oracle MySQL's separate X Protocol listener is also bound to
+loopback. This is a fresh-install default only: upgrades preserve an existing
+operator-owned `/etc/my.cnf`, and remote database access remains an explicit
+operator configuration.
+
 ### Nginx
 
 | Parameter | Default | Description |
@@ -124,6 +130,11 @@ older supported Ubuntu releases where its binary dependencies can be satisfied.
 | `Enable_Nginx_Openssl` | `y` | Compile with latest OpenSSL (HTTP/2, HTTP/3, TLS 1.3) |
 | `Enable_Nginx_Lua` | `n` | Compile with Lua module (for WAF, custom logic) |
 | `Memory_Allocator` | `jemalloc` | Memory allocator: `jemalloc` or `none` |
+
+Generated HTTP and HTTPS virtual hosts share one FastCGI policy. Nginx verifies
+that the requested PHP script exists before forwarding it to PHP-FPM, while the
+default HTTP server returns status 444 for unknown Host values. Managed domain
+vhosts and their explicit ACME HTTP-01 locations remain reachable.
 
 ### PHP
 
@@ -142,9 +153,10 @@ older supported Ubuntu releases where its binary dependencies can be satisfied.
 PHP 8.4 moved IMAP out of PHP core and into PECL. Prefer
 `PHP_Extensions_Install='redis imagick apcu imap'`; existing
 `Enable_PHP_Imap='y'` overrides are treated as a compatibility alias and queue
-the same PECL extension during full installs. LNMP also enforces
-`session.upload_progress.enabled=0` in `99-lnmp-security.ini` for fresh installs
-and PHP upgrades.
+the same PECL extension during full installs. For fresh installs, LNMP enforces
+`session.upload_progress.enabled=0` and `zend.exception_ignore_args=On` in
+`99-lnmp-security.ini`, preventing function arguments such as credentials and
+tokens from entering production exception traces.
 
 Fresh installs keep CLI `disable_functions` empty, set `enable_dl=Off`, and
 apply `PHP_FPM_DISABLE_FUNCTIONS` only to the `[www]` pool through
@@ -154,6 +166,15 @@ managed WordPress plugins. Values must be unique comma-separated PHP function
 names without spaces. Existing installations remain operator-owned and are not
 silently rewritten during an upgrade; change their active `php-fpm.conf`
 deliberately, run `php-fpm -t`, then reload PHP-FPM after application smoke.
+
+### Service Logs
+
+Fresh installations provision `/home/wwwlogs` as `root:www` mode `0750` and
+pre-create Nginx, PHP-FPM, PHP error, and PHP mail logs as `www:www` mode
+`0640`. The installed logrotate policy rotates daily, compresses old logs, and
+retains at most 365 rotations for no more than 365 days. Rotation signals
+Nginx and PHP-FPM to reopen their files. Existing installations and
+operator-managed log policies are not rewritten by component upgrades.
 
 ### Tools
 
@@ -375,6 +396,9 @@ lnmp vhost list
 
 Options include `--domains`, `--webroot`, `--rewrite`, `--ssl`, `--challenge`,
 `--dns-provider`, `--dns-credentials`, `--dns-sleep`, and `--redirect`.
+
+Generated PHP locations include the shared `php_fastcgi.conf` policy, which
+returns 404 for nonexistent scripts before a request reaches PHP-FPM.
 
 ## SSL Certificate Management
 

@@ -100,7 +100,8 @@ install_nginx() {
         log_ok "Nginx candidate staged: /usr/local/nginx/sbin/nginx.new"
     else
         make_install
-        mkdir -p /usr/local/nginx/conf/{vhost,ssl} /home/wwwlogs
+        mkdir -p /usr/local/nginx/conf/{vhost,ssl}
+        _provision_service_logs
         _deploy_nginx_conf
         cp "${cur_dir}/systemd/nginx.service" /etc/systemd/system/nginx.service
         systemctl daemon-reload
@@ -170,6 +171,42 @@ _install_nginx_lua_deps() {
     tar zxf "v${NGX_DEVEL_KIT_VER}.tar.gz"
 }
 
+_provision_service_logs() {
+    local log_dir="${LNMP_LOG_DIR:-/home/wwwlogs}"
+    local rotate_dest="${LNMP_LOGROTATE_DEST:-/etc/logrotate.d/lnmp}"
+    local dir_owner="${LNMP_LOG_DIR_OWNER:-root}"
+    local log_owner="${LNMP_LOG_OWNER:-www}"
+    local log_group="${LNMP_LOG_GROUP:-www}"
+    local log_path
+    local -a log_files=(
+        access_nginx.log
+        error_nginx.log
+        php-fpm.log
+        php-fpm-slow.log
+        php_errors.log
+        php_mail.log
+    )
+
+    [[ ! -L "$log_dir" ]] || die "Refusing symlinked service log directory: ${log_dir}"
+    install -d -m 0750 "$log_dir"
+    chown "${dir_owner}:${log_group}" "$log_dir"
+
+    for log_path in "${log_files[@]}"; do
+        log_path="${log_dir}/${log_path}"
+        [[ ! -L "$log_path" ]] || die "Refusing symlinked service log file: ${log_path}"
+        if [[ ! -e "$log_path" ]]; then
+            : > "$log_path"
+        fi
+        [[ -f "$log_path" ]] || die "Service log path is not a regular file: ${log_path}"
+        chown "${log_owner}:${log_group}" "$log_path"
+        chmod 0640 "$log_path"
+    done
+
+    mkdir -p "$(dirname "$rotate_dest")"
+    install -m 0644 "${cur_dir}/conf/logrotate/lnmp" "$rotate_dest"
+    log_info "Service logs provisioned with 365-day rotation under ${log_dir}."
+}
+
 _deploy_nginx_conf() {
     # Generate nginx.conf from template with tuning params
     sed -e "s|{{WORKER_PROCESSES}}|${NGINX_WORKER_PROCESSES}|g" \
@@ -177,8 +214,9 @@ _deploy_nginx_conf() {
         -e "s|{{OPEN_FILE_CACHE_MAX}}|${NGINX_OPEN_FILE_CACHE_MAX}|g" \
         "${cur_dir}/conf/nginx/nginx.conf" > /usr/local/nginx/conf/nginx.conf
 
-    # Copy additional config files
-    for f in fastcgi.conf proxy.conf security_headers.conf mime.types; do
+    # Copy shared protocol and FastCGI policy. Generated HTTP and HTTPS vhosts
+    # include the same PHP request guard so their behavior cannot drift.
+    for f in fastcgi.conf php_fastcgi.conf proxy.conf security_headers.conf mime.types; do
         [[ -f "${cur_dir}/conf/nginx/${f}" ]] && cp "${cur_dir}/conf/nginx/${f}" /usr/local/nginx/conf/
     done
 

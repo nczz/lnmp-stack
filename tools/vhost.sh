@@ -191,9 +191,7 @@ server {
     include rewrite/${rewrite}.conf;
 
     location ~ \.php\$ {
-        fastcgi_pass unix:/tmp/php-cgi.sock;
-        fastcgi_index index.php;
-        include fastcgi.conf;
+        include php_fastcgi.conf;
         fastcgi_param PHP_ADMIN_VALUE "open_basedir=${webroot}:/tmp/:/proc/";
     }
 
