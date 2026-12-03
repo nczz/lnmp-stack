@@ -135,7 +135,11 @@ _prepare_nginx_openssl() {
         patch --batch --forward -p1 < "${cur_dir}/src/${patch_file}" 2>&1 | tee -a "$LOG_FILE"
         [[ ${PIPESTATUS[0]} -eq 0 ]] || die "Failed to apply OpenSSL patch: ${patch_file}"
     done
-    log_ok "OpenSSL ${OPENSSL_VER} security patch set ${OPENSSL_SECURITY_PATCHSET} applied."
+    if [[ -n "$OPENSSL_SECURITY_PATCHSET" ]]; then
+        log_ok "OpenSSL ${OPENSSL_VER} security patch set ${OPENSSL_SECURITY_PATCHSET} applied."
+    else
+        log_ok "OpenSSL ${OPENSSL_VER} official release source prepared."
+    fi
 }
 
 _install_jemalloc() {

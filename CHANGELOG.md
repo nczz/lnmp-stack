@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.24 — 2026-12-03
+
+### OpenSSL Official Security Release
+
+- Replace the temporary OpenSSL 3.5.9 security patch set with the signed
+  OpenSSL 3.5.10 release, including the 2026-12-01 CVE-2026-120666 fix.
+- Keep the verified optional patch path available for future advisories whose
+  fixed release artifact has not yet been published.
+
 ## v1.7.23 — 2026-12-03
 
 ### Fresh-install Production Security Baseline
