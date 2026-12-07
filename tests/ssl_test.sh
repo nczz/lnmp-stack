@@ -316,17 +316,42 @@ server {
     index index.html;
 }
 EOF
+SECURITY_ROOT="${VHOST_TEST_DIR}/nginx-security"
+SECURITY_MODES="${SECURITY_ROOT}/security/vhost_modes.d"
+mkdir -p "$SECURITY_MODES"
+cat > "${SECURITY_ROOT}/nginx.conf" <<'EOF'
+http {
+    include security/vhost_security.conf;
+    include vhost/*.conf;
+}
+EOF
+cat > "${SECURITY_ROOT}/security/vhost_security.conf" <<'EOF'
+map $host $lnmp_security_mode {
+    hostnames;
+    default managed;
+    include security/vhost_modes.d/*.conf;
+}
+EOF
+cat > "${SECURITY_MODES}/self.example.com.conf" <<'EOF'
+self.example.com api;
+EOF
 if ! env LNMP_ASSUME_YES=1 \
         ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+        LNMP_NGINX_CONF_DIR="$SECURITY_ROOT" VHOST_SECURITY_DIR="$SECURITY_MODES" \
         NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
         LNMP_BACKUP_ROOT="${TEST_TMP}/backups" \
         bash "${REPO_DIR}/tools/ssl.sh" self self.example.com \
+        --domains "www.self.example.com" \
         >"${TEST_TMP}/self-output" 2>&1; then
     cat "${TEST_TMP}/self-output" >&2
     fail 'self-signed certificate command failed'
 fi
 assert_eq 2 "$(grep -Fc 'server_name self.example.com www.self.example.com;' "$SELF_CONF")" \
     'self-signed HTTPS aliases'
+assert_line 'self.example.com api;' "${SECURITY_MODES}/self.example.com.conf" \
+    'self-signed primary security mode'
+assert_line 'www.self.example.com api;' "${SECURITY_MODES}/self.example.com.conf" \
+    'self-signed alias security mode'
 openssl x509 -in "${SSL_DIR}/self.example.com/fullchain.pem" -noout -ext subjectAltName \
     | grep -Fq 'DNS:self.example.com, DNS:www.self.example.com' \
     || fail 'self-signed certificate SANs must include vhost aliases'

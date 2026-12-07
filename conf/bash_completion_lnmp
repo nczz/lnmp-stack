@@ -10,16 +10,23 @@ _lnmp_completion() {
 
     case "${prev}" in
         lnmp)
-            COMPREPLY=( $(compgen -W "start stop restart reload status upgrade kill vhost ssl db firewall addons reset-password" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "start stop restart reload status upgrade kill vhost ssl db security firewall addons reset-password" -- "${cur}") )
             ;;
         vhost)
-            COMPREPLY=( $(compgen -W "add del list" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "add del list security" -- "${cur}") )
             ;;
         ssl)
             COMPREPLY=( $(compgen -W "install renew revoke list self repair client-upgrade" -- "${cur}") )
             ;;
         db)
             COMPREPLY=( $(compgen -W "add del list import export repair-clients" -- "${cur}") )
+            ;;
+        security)
+            if [[ "${COMP_WORDS[1]}" = "vhost" ]]; then
+                COMPREPLY=( $(compgen -W "--mode" -- "${cur}") )
+            else
+                COMPREPLY=( $(compgen -W "php-script-guard unknown-host service-logs php-exception-privacy vhost-modes" -- "${cur}") )
+            fi
             ;;
         upgrade)
             COMPREPLY=( $(compgen -W "plan inspect adopt apply cleanup" -- "${cur}") )
@@ -40,7 +47,7 @@ _lnmp_completion() {
         add)
             # vhost add options
             if [[ "${COMP_WORDS[1]}" = "vhost" ]]; then
-                COMPREPLY=( $(compgen -W "--domains --webroot --rewrite --ssl --challenge --dns-provider --dns-credentials --dns-sleep --redirect" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "--domains --webroot --rewrite --security-mode --ssl --challenge --dns-provider --dns-credentials --dns-sleep --redirect" -- "${cur}") )
             fi
             ;;
         install)
@@ -58,6 +65,9 @@ _lnmp_completion() {
             ;;
         --dns-provider)
             COMPREPLY=( $(compgen -W "dns_cf dns_aws dns_ali dns_dp" -- "${cur}") )
+            ;;
+        --security-mode|--mode)
+            COMPREPLY=( $(compgen -W "managed api webhook observe unmanaged" -- "${cur}") )
             ;;
         --rewrite)
             local rules=""

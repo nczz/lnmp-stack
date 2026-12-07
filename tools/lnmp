@@ -148,7 +148,8 @@ Commands:
   upgrade apply ...      Compile/deploy selected or all outdated components
   upgrade cleanup        Remove transient build cache and expire safe backups
   kill                  Force-kill LNMP processes
-  vhost add|del|list    Manage Nginx virtual hosts
+  vhost add|del|list|security
+                        Manage Nginx virtual hosts and per-site security mode
   ssl install|renew|revoke|list|self|repair|client-upgrade
                         Manage certificates, vhost renewal safety, and acme.sh
   db add|del|list|import|export|repair-clients
@@ -174,6 +175,7 @@ Exit codes:
 
 More help:
   lnmp vhost add --help
+  lnmp vhost security --help
   lnmp ssl --help
   lnmp db --help
   AGENTS.md contains the full automation contract.

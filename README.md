@@ -130,6 +130,7 @@ operator configuration.
 | `Enable_Nginx_Openssl` | `y` | Compile with latest OpenSSL (HTTP/2, HTTP/3, TLS 1.3) |
 | `Enable_Nginx_Lua` | `n` | Compile with Lua module (for WAF, custom logic) |
 | `Memory_Allocator` | `jemalloc` | Memory allocator: `jemalloc` or `none` |
+| `Vhost_Default_Security_Mode` | `managed` | Policy assigned to new vhosts: `managed`, `api`, `webhook`, `observe`, or `unmanaged` |
 
 Generated HTTP and HTTPS virtual hosts share one FastCGI policy. Nginx verifies
 that the requested PHP script exists before forwarding it to PHP-FPM, while the
@@ -162,6 +163,19 @@ only its `default_server` designation and preserves its remaining listener
 options before activating the dedicated rejecting server.
 It also inserts the dedicated TLS catch-all include before legacy
 `vhost/*.conf` loading when that include is absent.
+
+Existing installations can add the shared per-vhost policy selector without
+rewriting any vhost:
+
+```bash
+lnmp --yes security vhost-modes
+```
+
+The repair inserts one HTTP-level include, creates the project-managed policy
+map, validates the complete configuration, and reloads only on success. It is
+idempotent and restores both files on failure. Existing vhosts inherit
+`managed`; explicit per-vhost mode files are created only when a site is added
+or its mode is changed.
 
 Existing installations can migrate active service logs without replacing
 unrelated operator policies:
@@ -445,12 +459,32 @@ lnmp vhost add example.com --domains "*.example.com" --ssl \
   --challenge dns --dns-provider dns_cf \
   --dns-credentials /etc/lnmp/cloudflare-dns.env --redirect
 
+
+# API and webhook modes never require browser CAPTCHA.
+lnmp vhost add api.example.com --security-mode api
+
+# One explicit field changes or opts a site out of dynamic enforcement.
+lnmp vhost security example.com --mode unmanaged
 lnmp vhost del example.com
 lnmp vhost list
 ```
 
-Options include `--domains`, `--webroot`, `--rewrite`, `--ssl`, `--challenge`,
-`--dns-provider`, `--dns-credentials`, `--dns-sleep`, and `--redirect`.
+Options include `--domains`, `--webroot`, `--rewrite`, `--security-mode`,
+`--ssl`, `--challenge`, `--dns-provider`, `--dns-credentials`, `--dns-sleep`,
+and `--redirect`.
+
+| Mode | Contract |
+|------|----------|
+| `managed` | Shared browser-oriented detection and enforcement |
+| `api` | API-safe enforcement; no browser CAPTCHA |
+| `webhook` | Webhook-safe enforcement; no browser CAPTCHA |
+| `observe` | Detection and decision visibility without request blocking |
+| `unmanaged` | Skip optional dynamic enforcement; core LNMP hardening remains |
+
+The selector is independent of any upstream proxy. Local enforcement can use
+it with direct-origin traffic; an optional edge proxy can consume the same
+policy later. Sites on one host share high-confidence decisions by default,
+while this single mode field preserves application-specific handling.
 
 Generated PHP locations include the shared `php_fastcgi.conf` policy, which
 returns 404 for nonexistent scripts before a request reaches PHP-FPM.

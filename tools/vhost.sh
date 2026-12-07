@@ -9,6 +9,7 @@ REWRITE_DIR="${REWRITE_DIR:-/usr/local/nginx/conf/rewrite}"
 NGINX_BIN="${NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 WEB_OWNER="${WEB_OWNER:-www:www}"
+VHOST_SECURITY_DIR="${VHOST_SECURITY_DIR:-/usr/local/nginx/conf/security/vhost_modes.d}"
 
 # Load shared config + helpers (is_interactive, die_code, EX_* codes).
 _LNMP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,6 +17,8 @@ _LNMP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
 [[ -f "${_LNMP_DIR}/lnmp.conf.local" ]] && source "${_LNMP_DIR}/lnmp.conf.local"
 [[ -f "${_LNMP_DIR}/lib/common.sh" ]] && source "${_LNMP_DIR}/lib/common.sh"
+# shellcheck source=/dev/null
+source "${_LNMP_DIR}/lib/vhost_security.sh"
 
 show_add_usage() {
     cat <<'EOF'
@@ -32,6 +35,8 @@ Options:
   --webroot /path          Absolute web root; default: /home/wwwroot/<domain>.
   --rewrite name           Existing rewrite rule basename: wordpress, laravel,
                            thinkphp, yii2, discuzx, none.
+  --security-mode mode     managed (default), api, webhook, observe, or
+                           unmanaged. The shared selector must be installed.
   --ssl                    Issue/install Let's Encrypt certificate after vhost
                            reloads successfully.
   --challenge http|dns     SSL challenge type; default: http.
@@ -43,8 +48,8 @@ Options:
 
 Agent / CI rules:
   - Use lnmp --yes vhost add ... to guarantee no prompts.
-  - Missing/invalid domain, alias, webroot, rewrite, or DNS option exits 64
-    before writing root-owned Nginx config.
+  - Missing/invalid domain, alias, webroot, rewrite, security mode, or DNS
+    option exits 64 before writing root-owned Nginx config.
   - --ssl defaults to HTTP-01. DNS-01 is explicit and requires a supported DNS
     provider plus least-privilege credentials or an AWS IAM role.
   - The HTTP vhost is reloaded before either certificate challenge runs.
@@ -52,6 +57,7 @@ Agent / CI rules:
 Examples:
   lnmp --yes vhost add example.com --rewrite wordpress
   lnmp --yes vhost add example.com --domains "www.example.com" --ssl
+  lnmp --yes vhost add api.example.com --security-mode api
   lnmp --yes vhost add example.com --domains "*.example.com" --ssl \
     --challenge dns --dns-provider dns_cf \
     --dns-credentials /etc/lnmp/cloudflare-dns.env --redirect
@@ -78,6 +84,7 @@ _validate_rewrite() {
 vhost_add() {
     local domain="" more_domains="" webroot="" rewrite="none" enable_ssl="n" force_redirect="n"
     local challenge="http" dns_provider="" dns_credentials="" dns_sleep=""
+    local security_mode="${Vhost_Default_Security_Mode:-managed}" security_mode_explicit=0
 
     # Parse CLI args
     while [[ $# -gt 0 ]]; do
@@ -85,6 +92,7 @@ vhost_add() {
             --domains)         _require_option_arg "$1" "${2:-}"; more_domains="$2"; shift 2 ;;
             --webroot)         _require_option_arg "$1" "${2:-}"; webroot="$2"; shift 2 ;;
             --rewrite)         _require_option_arg "$1" "${2:-}"; rewrite="$2"; shift 2 ;;
+            --security-mode)   _require_option_arg "$1" "${2:-}"; security_mode="$2"; security_mode_explicit=1; shift 2 ;;
             --challenge)       _require_option_arg "$1" "${2:-}"; challenge="$2"; shift 2 ;;
             --dns-provider)    _require_option_arg "$1" "${2:-}"; dns_provider="$2"; shift 2 ;;
             --dns-credentials) _require_option_arg "$1" "${2:-}"; dns_credentials="$2"; shift 2 ;;
@@ -122,12 +130,16 @@ vhost_add() {
 
             read -r -p "Enable SSL via Let's Encrypt? [y/N]: " enable_ssl
         else
-            die_code "$EX_USAGE" "Domain required. Usage: vhost.sh add <domain> [--domains \"...\"] [--webroot /path] [--rewrite name] [--ssl] [--redirect]"
+            die_code "$EX_USAGE" "Domain required. Usage: vhost.sh add <domain> [--domains \"...\"] [--webroot /path] [--rewrite name] [--security-mode mode] [--ssl] [--redirect]"
         fi
     fi
 
     webroot="${webroot:-${WEBROOT_BASE}/${domain}}"
     validate_domain "$domain"
+    vhost_security_validate_mode "$security_mode" || exit $?
+    if (( security_mode_explicit == 1 )); then
+        vhost_security_require_ready || exit $?
+    fi
     [[ "$challenge" = http || "$challenge" = dns ]] \
         || die_code "$EX_USAGE" "Invalid challenge '${challenge}'. Use http or dns."
     if [[ ! "${enable_ssl}" =~ ^[Yy]$ && ( "$challenge" != http || -n "$dns_provider$dns_credentials$dns_sleep" ) ]]; then
@@ -167,17 +179,36 @@ vhost_add() {
     validate_abs_path "webroot" "$webroot"
     _validate_rewrite "$rewrite"
 
+    local server_names="$domain"
+    ((${#more_domain_list[@]} > 0)) && server_names="${domain} ${more_domain_list[*]}"
+    local conf_file="${VHOST_DIR}/${domain}.conf"
+    local conf_temp mode_file="" mode_temp=""
+    [[ ! -e "$conf_file" && ! -L "$conf_file" ]] \
+        || die_code "$EX_USAGE" "Vhost configuration already exists: ${conf_file}"
 
-    # Create webroot
+    if vhost_security_is_ready; then
+        mode_file=$(vhost_security_mode_path "$domain")
+        [[ ! -e "$mode_file" && ! -L "$mode_file" ]] \
+            || die_code "$EX_USAGE" "Vhost security mode already exists: ${mode_file}"
+        mode_temp=$(mktemp "${VHOST_SECURITY_DIR}/.${domain}.XXXXXX") \
+            || die_code "$EX_UNAVAILABLE" "Cannot stage vhost security mode."
+        if ! vhost_security_render_mode_file "$security_mode" "$mode_temp" \
+                "$domain" "${more_domain_list[@]}"; then
+            rm -f -- "$mode_temp"
+            exit 1
+        fi
+        chmod 0644 "$mode_temp"
+    fi
+
+    # Create the webroot only after every configuration input has been validated.
     mkdir -p "$webroot"
     chown "$WEB_OWNER" "$webroot"
 
-    # Generate vhost config
-    local server_names="$domain"
-    ((${#more_domain_list[@]} > 0)) && server_names="${domain} ${more_domain_list[*]}"
-
-    local conf_file="${VHOST_DIR}/${domain}.conf"
-    cat > "$conf_file" <<EOF
+    conf_temp=$(mktemp "${VHOST_DIR}/.${domain}.XXXXXX") || {
+        rm -f -- "$mode_temp"
+        die_code "$EX_UNAVAILABLE" "Cannot stage vhost configuration."
+    }
+    cat > "$conf_temp" <<EOF
 server {
     listen 80;
     # listen [::]:80;
@@ -204,9 +235,23 @@ server {
     }
 }
 EOF
+    chmod 0644 "$conf_temp"
+    if ! mv -- "$conf_temp" "$conf_file"; then
+        rm -f -- "$conf_temp" "$mode_temp"
+        die "Cannot activate staged vhost configuration."
+    fi
+    if [[ -n "$mode_temp" ]] && ! mv -- "$mode_temp" "$mode_file"; then
+        rm -f -- "$conf_file" "$mode_temp"
+        die "Cannot activate staged vhost security mode; vhost configuration was removed."
+    fi
 
-    # Reload Nginx so the new vhost is active (required before SSL verification)
-    "$NGINX_BIN" -t && "$SYSTEMCTL_BIN" reload nginx
+    # Reload Nginx so the new vhost is active (required before SSL verification).
+    if ! "$NGINX_BIN" -t || ! "$SYSTEMCTL_BIN" reload nginx; then
+        rm -f -- "$conf_file"
+        [[ -z "$mode_file" ]] || rm -f -- "$mode_file"
+        "$NGINX_BIN" -t >/dev/null 2>&1 && "$SYSTEMCTL_BIN" reload nginx >/dev/null 2>&1 || true
+        die "Nginx rejected the new vhost; staged configuration was removed."
+    fi
 
     # Reload the HTTP vhost first. HTTP-01 serves its challenge there; DNS-01
     # does not require port 80 but keeps one creation path for managed sites.
@@ -228,6 +273,7 @@ EOF
     echo "Virtual host ${domain} created."
     echo "  Config: ${conf_file}"
     echo "  Webroot: ${webroot}"
+    [[ -z "$mode_file" ]] || echo "  Security mode: ${security_mode}"
 }
 
 vhost_del() {
@@ -238,10 +284,32 @@ vhost_del() {
     validate_domain "$domain"
 
     local conf_file="${VHOST_DIR}/${domain}.conf"
-    if [[ -f "$conf_file" ]]; then
-        rm -f "$conf_file"
-        /usr/local/nginx/sbin/nginx -t && systemctl reload nginx
-        echo "Vhost ${domain} removed. (Webroot preserved at ${WEBROOT_BASE}/${domain})"
+    local mode_file
+    mode_file=$(vhost_security_mode_path "$domain")
+    if [[ -f "$conf_file" && ! -L "$conf_file" ]]; then
+        local conf_saved="${conf_file}.lnmp-delete.$$" mode_saved=""
+        [[ ! -e "$mode_file" || ( -f "$mode_file" && ! -L "$mode_file" ) ]] \
+            || die "Security mode target is not a regular file: ${mode_file}"
+        mv -- "$conf_file" "$conf_saved"
+        if [[ -f "$mode_file" ]]; then
+            mode_saved="${mode_file}.lnmp-delete.$$"
+            if ! mv -- "$mode_file" "$mode_saved"; then
+                mv -- "$conf_saved" "$conf_file"
+                die "Cannot stage vhost security mode removal; vhost configuration was restored."
+            fi
+        fi
+        if "$NGINX_BIN" -t && "$SYSTEMCTL_BIN" reload nginx; then
+            rm -f -- "$conf_saved"
+            [[ -z "$mode_saved" ]] || rm -f -- "$mode_saved"
+            echo "Vhost ${domain} removed. (Webroot preserved at ${WEBROOT_BASE}/${domain})"
+            return 0
+        fi
+        mv -- "$conf_saved" "$conf_file"
+        [[ -z "$mode_saved" ]] || mv -- "$mode_saved" "$mode_file"
+        "$NGINX_BIN" -t >/dev/null 2>&1 && "$SYSTEMCTL_BIN" reload nginx >/dev/null 2>&1 || true
+        die "Nginx rejected vhost removal; configuration was restored."
+    elif [[ -e "$conf_file" || -L "$conf_file" ]]; then
+        die "Vhost configuration is not a regular file: ${conf_file}"
     else
         echo "Config not found: ${conf_file}"
     fi
@@ -261,16 +329,55 @@ vhost_list() {
     done
 }
 
+show_security_usage() {
+    cat <<'EOF'
+Usage:
+  lnmp vhost security <domain> --mode <mode>
+
+Modes:
+  managed    Shared browser-oriented protection (default).
+  api        API-safe enforcement; never requires browser CAPTCHA.
+  webhook    Webhook-safe enforcement; never requires browser CAPTCHA.
+  observe    Detect and record without request blocking.
+  unmanaged  Skip optional dynamic enforcement; core LNMP hardening remains.
+EOF
+}
+
+vhost_security() {
+    local domain="" mode=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --mode) _require_option_arg "$1" "${2:-}"; mode="$2"; shift 2 ;;
+            --help|-h|help) show_security_usage; exit 0 ;;
+            -*) show_security_usage; die_code "$EX_USAGE" "Unknown option: $1" ;;
+            *)
+                if [[ -z "$domain" ]]; then
+                    domain="$1"
+                else
+                    die_code "$EX_USAGE" "Unexpected argument: $1"
+                fi
+                shift
+                ;;
+        esac
+    done
+    [[ -n "$domain" && -n "$mode" ]] || {
+        show_security_usage
+        die_code "$EX_USAGE" "Domain and --mode are required."
+    }
+    vhost_security_set "$domain" "$mode"
+}
+
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp vhost {add|del|list}
-  vhost.sh {add|del|list}
+  lnmp vhost {add|del|list|security}
+  vhost.sh {add|del|list|security}
 
 Commands:
-  add <domain> [options]   Add virtual host. See: lnmp vhost add --help
-  del <domain>             Remove vhost config; preserves webroot.
-  list                     List configured virtual hosts.
+  add <domain> [options]       Add virtual host. See: lnmp vhost add --help
+  del <domain>                 Remove vhost config; preserves webroot.
+  list                         List configured virtual hosts.
+  security <domain> --mode M   Change one vhost's shared security policy.
 
 Agent / CI rules:
   - Use lnmp --yes vhost ... for deterministic non-interactive execution.
@@ -304,6 +411,10 @@ case "${1:-}" in
         if has_help_arg "$@"; then echo "Usage: lnmp vhost del <domain>"; exit 0; fi
         [[ $# -le 1 ]] || { show_usage; die_code "$EX_USAGE" "Unexpected argument: $2"; }
         vhost_del "$@"
+        ;;
+    security)
+        shift
+        vhost_security "$@"
         ;;
     list|ls)
         shift

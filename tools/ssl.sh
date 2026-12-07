@@ -18,6 +18,8 @@ source "${_LNMP_DIR}/versions.conf"
 # shellcheck source=/dev/null
 [[ -f "${_LNMP_DIR}/lnmp.conf.local" ]] && source "${_LNMP_DIR}/lnmp.conf.local"
 [[ -f "${_LNMP_DIR}/lib/common.sh" ]] && source "${_LNMP_DIR}/lib/common.sh"
+# shellcheck source=/dev/null
+source "${_LNMP_DIR}/lib/vhost_security.sh"
 
 # Resolve the ACME registration email from multiple sources, in priority order:
 #   1. explicit argument   2. ACME_EMAIL env   3. Acme_Email in lnmp.conf.local
@@ -448,6 +450,7 @@ _restore_vhost_repair_backup() {
         [[ -f "$backup" ]] || continue
         cp -p "$backup" "${VHOST_DIR}/$(basename "$backup")"
     done
+    vhost_security_restore_backup "$backup_dir"
 }
 
 # Rewrite only project-generated structural patterns. The parser tracks Nginx
@@ -732,7 +735,7 @@ ssl_self() {
 _apply_ssl_vhost() {
     local domain="$1" more_domains="$2" webroot="$3" cert_dir="$4"
     local -a more_domain_list=()
-    local server_names="$domain"
+    local server_names="$domain" policy_repaired="n" policy_rc
     if [[ -n "$more_domains" ]]; then
         read -r -a more_domain_list <<< "$more_domains"
         server_names="${domain} ${more_domain_list[*]}"
@@ -751,9 +754,18 @@ _apply_ssl_vhost() {
     if _rewrite_managed_vhost "$vhost_conf" "$server_names" "$backup_dir"; then
         repaired="y"
     fi
-
     if grep -q 'listen 443' "$vhost_conf" 2>/dev/null; then
-        if [[ "$repaired" = y ]]; then
+        if vhost_security_sync_vhost "$domain" "$backup_dir" "$vhost_conf"; then
+            policy_repaired="y"
+        else
+            policy_rc=$?
+            if (( policy_rc > 1 )); then
+                _restore_vhost_repair_backup "$backup_dir"
+                die_code "$EX_UNAVAILABLE" \
+                    "Cannot synchronize aliases in the vhost security policy for ${domain}; vhost changes were restored."
+            fi
+        fi
+        if [[ "$repaired" = y || "$policy_repaired" = y ]]; then
             _validate_and_reload_vhosts "$backup_dir"
             echo "Existing SSL vhost reconciled."
             echo "Backup: ${backup_dir}"
@@ -827,6 +839,16 @@ server {
     }
 }
 EOF
+    if vhost_security_sync_vhost "$domain" "$backup_dir" "$vhost_conf"; then
+        policy_repaired="y"
+    else
+        policy_rc=$?
+        if (( policy_rc > 1 )); then
+            _restore_vhost_repair_backup "$backup_dir"
+            die_code "$EX_UNAVAILABLE" \
+                "Cannot synchronize aliases in the vhost security policy for ${domain}; vhost changes were restored."
+        fi
+    fi
 
     _validate_and_reload_vhosts "$backup_dir"
     echo "Nginx vhost updated with SSL."

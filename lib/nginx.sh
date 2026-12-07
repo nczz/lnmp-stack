@@ -224,6 +224,11 @@ _deploy_nginx_conf() {
         [[ -f "${cur_dir}/conf/nginx/${f}" ]] && cp "${cur_dir}/conf/nginx/${f}" /usr/local/nginx/conf/
     done
 
+    # Install the stable per-vhost policy selector. Optional security engines
+    # consume this variable without rewriting operator vhost configuration.
+    mkdir -p /usr/local/nginx/conf/security/vhost_modes.d
+    _vhost_security_render_map /usr/local/nginx/conf/security/vhost_security.conf
+
     # Copy rewrite rules
     [[ -d "${cur_dir}/conf/rewrite" ]] && cp -r "${cur_dir}/conf/rewrite" /usr/local/nginx/conf/
 

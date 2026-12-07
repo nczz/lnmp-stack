@@ -6,15 +6,20 @@ set -u
 TOOLS_DIR="$(cd "$(dirname "$0")" && pwd)"
 LNMP_DIR="$(cd "${TOOLS_DIR}/.." && pwd)"
 
+source "${LNMP_DIR}/lnmp.conf"
+# shellcheck source=/dev/null
+[[ -f "${LNMP_DIR}/lnmp.conf.local" ]] && source "${LNMP_DIR}/lnmp.conf.local"
 # shellcheck source=../lib/common.sh
 source "${LNMP_DIR}/lib/common.sh"
 # shellcheck source=../lib/security_repair.sh
 source "${LNMP_DIR}/lib/security_repair.sh"
+# shellcheck source=../lib/vhost_security.sh
+source "${LNMP_DIR}/lib/vhost_security.sh"
 
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp security {php-script-guard|unknown-host|service-logs|php-exception-privacy}
+  lnmp security {php-script-guard|unknown-host|service-logs|php-exception-privacy|vhost-modes}
 
 Commands:
   php-script-guard  Add a 404 existence guard only to unguarded PHP FastCGI
@@ -26,6 +31,8 @@ Commands:
   php-exception-privacy
                     Hide function arguments in production exception traces,
                     then validate and reload PHP-FPM transactionally.
+  vhost-modes       Install the shared per-vhost policy selector without
+                    replacing existing vhost files.
 
 Each command backs up changed files under /var/backups/lnmp and validates the
 affected configuration before completion. Nginx repairs reload only after a
@@ -33,6 +40,9 @@ successful complete configuration test and restore originals after failure.
 Service-log repair preserves file contents and operator policies that manage
 anything outside /home/wwwlogs. PHP privacy repair changes only the managed
 security overlay and restores it if PHP-FPM validation or reload fails.
+Vhost-mode repair adds one stable HTTP-level include and preserves all
+operator-owned vhosts. New sites default to managed protection; use
+`lnmp vhost security <domain> --mode unmanaged` for an explicit opt-out.
 EOF
 }
 
@@ -76,6 +86,14 @@ case "${1:-}" in
         esac
         reject_extra_args 'lnmp security php-exception-privacy' "$@"
         security_php_exception_privacy
+        ;;
+    vhost-modes)
+        shift
+        case "${1:-}" in
+            --help|-h|help) echo 'Usage: lnmp security vhost-modes'; exit 0 ;;
+        esac
+        reject_extra_args 'lnmp security vhost-modes' "$@"
+        security_vhost_modes
         ;;
     --help|-h|help) show_usage; exit 0 ;;
     '') show_usage; exit "$EX_USAGE" ;;

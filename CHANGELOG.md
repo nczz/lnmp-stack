@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.39 — 2026-12-04
+
+### Shared Per-vhost Security Policy
+
+- Add a stable Nginx policy selector with `managed`, `api`, `webhook`,
+  `observe`, and `unmanaged` modes; new sites default to shared `managed`
+  protection while preserving an explicit one-field opt-out.
+- Add transactional `lnmp security vhost-modes` migration and
+  `lnmp vhost security <domain> --mode ...` updates with full Nginx validation,
+  reload health checks, protected backups, and rollback.
+- Keep existing hosts unchanged until the explicit migration runs, and allow
+  ordinary vhost creation to continue on installations that have not migrated.
+
 ## v1.7.38 — 2026-12-04
 
 ### Existing-host PHP Exception Privacy
