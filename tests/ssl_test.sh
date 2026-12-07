@@ -318,7 +318,8 @@ server {
 EOF
 SECURITY_ROOT="${VHOST_TEST_DIR}/nginx-security"
 SECURITY_MODES="${SECURITY_ROOT}/security/vhost_modes.d"
-mkdir -p "$SECURITY_MODES"
+SECURITY_ENFORCEMENT="${SECURITY_ROOT}/security/enforcement.d"
+mkdir -p "$SECURITY_MODES" "$SECURITY_ENFORCEMENT"
 cat > "${SECURITY_ROOT}/nginx.conf" <<'EOF'
 http {
     include security/vhost_security.conf;
@@ -331,6 +332,7 @@ map $host $lnmp_security_mode {
     default managed;
     include security/vhost_modes.d/*.conf;
 }
+include security/enforcement.d/*.conf;
 EOF
 cat > "${SECURITY_MODES}/self.example.com.conf" <<'EOF'
 self.example.com api;

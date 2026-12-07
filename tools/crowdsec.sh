@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# tools/crowdsec.sh — CrowdSec security-engine and Nginx remediation management.
+set -euo pipefail
+
+LNMP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "${LNMP_DIR}/versions.conf"
+source "${LNMP_DIR}/lnmp.conf"
+# shellcheck source=/dev/null
+[[ -f "${LNMP_DIR}/lnmp.conf.local" ]] && source "${LNMP_DIR}/lnmp.conf.local"
+# shellcheck source=/dev/null
+source "${LNMP_DIR}/lib/common.sh"
+# shellcheck source=/dev/null
+source "${LNMP_DIR}/lib/vhost_security.sh"
+# shellcheck source=/dev/null
+source "${LNMP_DIR}/lib/crowdsec.sh"
+
+show_usage() {
+    cat <<'EOF'
+Usage:
+  lnmp crowdsec install [options]
+  lnmp crowdsec {status|inspect}
+  lnmp crowdsec rules update
+  lnmp crowdsec allow add <IP-or-CIDR>
+
+Install options:
+  --role standalone|controller|node   Default: standalone.
+  --listen IP:port                    LAPI listener for standalone/controller;
+                                      standalone defaults to 127.0.0.1:8080;
+                                      controller requires a non-loopback private IP.
+  --controller-node IP-or-CIDR        Required/repeatable for controller; UFW
+                                      permits only these sources to reach LAPI.
+  --lapi-url http(s)://IP:port        Required for node; IP literals only.
+  --machine-credentials /private/file Required for node; copied, never printed.
+  --bouncer-key-file /private/file    Required for node; optional for local LAPI.
+
+Roles:
+  standalone  Local log processor, LAPI, AppSec, and Nginx remediation.
+  controller  Same components with an explicitly reachable LAPI listener for
+              shared decisions across hosts.
+  node        Local log processor/AppSec/Nginx using a controller's LAPI.
+
+The pinned Nginx bouncer requires an existing Lua-enabled Nginx build. Install
+never recompiles Nginx or changes an existing CrowdSec deployment implicitly.
+Credential files must be operator-owned, non-symlink regular files with no
+group/other permissions. Secrets are never accepted directly on the command
+line. Rule updates are transactional and retain a root-only rollback copy.
+EOF
+}
+
+crowdsec_install_command() {
+    local role=standalone listen=127.0.0.1:8080 lapi_url=''
+    local machine_credentials='' bouncer_key_file=''
+    local -a controller_nodes=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --role|--listen|--controller-node|--lapi-url|--machine-credentials|--bouncer-key-file)
+                [[ -n "${2:-}" && "$2" != -* ]] || die_code "$EX_USAGE" "Missing value for $1."
+                case "$1" in
+                    --role) role="$2" ;;
+                    --listen) listen="$2" ;;
+                    --controller-node) controller_nodes+=("$2") ;;
+                    --lapi-url) lapi_url="$2" ;;
+                    --machine-credentials) machine_credentials="$2" ;;
+                    --bouncer-key-file) bouncer_key_file="$2" ;;
+                esac
+                shift 2
+                ;;
+            --help|-h|help) show_usage; exit 0 ;;
+            *) die_code "$EX_USAGE" "Unknown CrowdSec install option: $1" ;;
+        esac
+    done
+
+    crowdsec_validate_role "$role" || exit $?
+    if [[ "$role" = node ]]; then
+        [[ -n "$lapi_url" ]] || die_code "$EX_USAGE" 'Node role requires --lapi-url.'
+        [[ "$listen" = 127.0.0.1:8080 ]] \
+            || die_code "$EX_USAGE" '--listen is not valid for node role.'
+        crowdsec_validate_url "$lapi_url" || exit $?
+        [[ -n "$machine_credentials" && -n "$bouncer_key_file" ]] \
+            || die_code "$EX_USAGE" 'Node role requires both credential files.'
+        validate_private_file "CrowdSec machine credentials" "$machine_credentials"
+        validate_private_file "CrowdSec bouncer key file" "$bouncer_key_file"
+        (( ${#controller_nodes[@]} == 0 )) \
+            || die_code "$EX_USAGE" '--controller-node is valid only for controller role.'
+    else
+        [[ -z "$lapi_url$machine_credentials" ]] \
+            || die_code "$EX_USAGE" '--lapi-url and --machine-credentials are node-only.'
+        crowdsec_validate_role_listen "$role" "$listen" || exit $?
+        [[ -z "$bouncer_key_file" ]] \
+            || validate_private_file "CrowdSec bouncer key file" "$bouncer_key_file"
+        if [[ "$role" = controller ]]; then
+            (( ${#controller_nodes[@]} > 0 )) \
+                || die_code "$EX_USAGE" 'Controller role requires --controller-node.'
+        elif (( ${#controller_nodes[@]} != 0 )); then
+            die_code "$EX_USAGE" '--controller-node is valid only for controller role.'
+        fi
+    fi
+
+    check_root
+    _crowdsec_install_preflight "$role" "$machine_credentials" "$bouncer_key_file" "$lapi_url" \
+        || exit $?
+    if [[ "$role" = controller ]]; then
+        _crowdsec_controller_firewall_preflight "$listen" "${controller_nodes[@]}" || exit $?
+    fi
+    _repair_vhost_security_modes
+    crowdsec_install "$role" "$listen" "$lapi_url" "$machine_credentials" "$bouncer_key_file" \
+        "${controller_nodes[@]}"
+}
+
+case "${1:-}" in
+    install)
+        shift
+        crowdsec_install_command "$@"
+        ;;
+    status)
+        shift
+        [[ $# -eq 0 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec status'
+        crowdsec_status
+        ;;
+    inspect)
+        shift
+        [[ $# -eq 0 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec inspect'
+        crowdsec_inspect
+        ;;
+    rules)
+        shift
+        [[ "${1:-}" = update && $# -eq 1 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec rules update'
+        check_root
+        crowdsec_rules_update
+        ;;
+    allow)
+        shift
+        [[ "${1:-}" = add && $# -eq 2 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec allow add <IP-or-CIDR>'
+        check_root
+        crowdsec_allow_add "$2"
+        ;;
+    --help|-h|help) show_usage ;;
+    '') show_usage; exit "$EX_USAGE" ;;
+    *) show_usage; exit "$EX_USAGE" ;;
+esac

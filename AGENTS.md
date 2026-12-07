@@ -444,9 +444,57 @@ For a PHP upgrade, the expected alignment is concrete:
 - `php-fpm -t`, service readiness, exact module/configuration comparison, and
   application smoke all pass.
 
+## 9. CrowdSec shared-protection automation
+
+CrowdSec is optional and independent of Cloudflare. Installation requires an
+existing Lua-enabled Nginx build; automation MUST NOT silently recompile or
+replace Nginx to satisfy that prerequisite. The pinned engine release is
+x86_64-only, and unsupported architectures MUST stop with exit `69`.
+
+```bash
+lnmp --yes crowdsec install --role standalone
+lnmp --yes crowdsec install --role controller --listen 10.0.0.5:8080 \
+  --controller-node 10.0.0.8/32
+lnmp --yes crowdsec install --role node \
+  --lapi-url http://10.0.0.5:8080 \
+  --machine-credentials /root/node-machine.yaml \
+  --bouncer-key-file /root/node-bouncer.key
+```
+
+Node machine credentials and bouncer keys MUST be supplied only through
+operator-owned, non-symlink files with no group/other access. They MUST NOT
+appear directly in arguments, logs, commits, or agent output. Node LAPI URLs
+MUST use IP literals, and the machine credential URL MUST match the selected
+LAPI. Authentication probes MUST disable curl user configuration and proxies.
+Installation MUST authenticate both credential sets before enabling Nginx
+enforcement. A controller listener MUST use a non-loopback private/VPN address
+and one or more private/VPN `--controller-node` CIDRs; public, loopback,
+link-local, and all-address sources are invalid. Controller automation requires
+active default-deny UFW and MUST insert source-scoped allows plus an explicit
+catch-all deny ahead of existing rules so broad, ranged, and application-profile
+rules cannot expose new LAPI connections. Equivalent rules MUST be rejected
+rather than adopted; final order MUST be verified, and rollback MUST remove
+only transaction-owned rules. Failed firewall rollback MUST be reported. Plain
+HTTP LAPI MUST NOT be exposed to the Internet.
+
+`managed`, `api`, and `webhook` vhosts consume shared ban decisions.
+`observe` and `unmanaged` bypass request remediation, while core LNMP
+hardening remains active. ACME HTTP-01 paths always bypass remediation.
+Default profiles emit bans only; API/webhook sites MUST NOT receive browser
+CAPTCHA. Maintained good-actor content is installed for verified crawlers.
+
+Use `lnmp --yes crowdsec rules update` for dynamic Hub content. It backs up the
+active Hub, validates CrowdSec, reloads only on success, restores the Hub on
+failure, and records `rollback-failed` if restored service health cannot be
+proved. Use `lnmp --yes crowdsec allow add <IP-or-CIDR>` on a standalone host
+or controller for immediate operator allowlists; nodes consume controller
+state and reject local allowlist mutation. Binary changes remain
+pinned-version upgrades, not rule updates.
+
 ---
 
-## 9. Human compatibility (unchanged)
+## 10. Human compatibility (unchanged)
+
 
 Run any command **without** arguments from a real terminal and it prompts
 interactively exactly as before. The non-interactive guards only take effect

@@ -1,0 +1,5 @@
+filenames:
+  - /home/wwwlogs/*.log
+labels:
+  type: nginx
+source: file

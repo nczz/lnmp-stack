@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.40 — 2026-12-04
+
+### Optional Shared CrowdSec Protection
+
+- Add pinned CrowdSec 1.8.2 and Nginx bouncer 1.2.6 installation with
+  standalone, controller, and node roles; Cloudflare remains optional.
+- Add virtual-patching AppSec, maintained good-actor content, per-vhost
+  enforcement bypass, ACME exclusion, private-file credentials, status,
+  inspection, controller-owned immediate allowlists, and transactional Hub
+  updates with verified rollback health.
+- Require source-restricted default-deny UFW rules for controllers, authenticate
+  node credentials before activation, expose Nginx logs read-only through the
+  service sandbox, and clean interrupted fresh installations.
+- Refuse unsupported architectures, non-Lua Nginx, implicit recompilation, and
+  existing unmanaged CrowdSec configuration instead of risking live services.
+
 ## v1.7.39 — 2026-12-04
 
 ### Shared Per-vhost Security Policy

@@ -28,6 +28,8 @@ jobs:
         run: bash tests/security_repair_test.sh
       - name: Per-vhost security policy
         run: bash tests/vhost_security_test.sh
+      - name: CrowdSec core behavior
+        run: bash tests/crowdsec_test.sh
       - name: Unknown-host security repair
         run: bash tests/security_unknown_host_test.sh
       - name: Service-log security repair
@@ -62,6 +64,8 @@ jobs:
         run: bash tests/security_repair_test.sh
       - name: Per-vhost security policy
         run: bash tests/vhost_security_test.sh
+      - name: CrowdSec core behavior
+        run: bash tests/crowdsec_test.sh
       - name: Unknown-host security repair
         run: bash tests/security_unknown_host_test.sh
       - name: Service-log security repair

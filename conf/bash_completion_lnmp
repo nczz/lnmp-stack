@@ -10,7 +10,7 @@ _lnmp_completion() {
 
     case "${prev}" in
         lnmp)
-            COMPREPLY=( $(compgen -W "start stop restart reload status upgrade kill vhost ssl db security firewall addons reset-password" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "start stop restart reload status upgrade kill vhost ssl db security crowdsec firewall addons reset-password" -- "${cur}") )
             ;;
         vhost)
             COMPREPLY=( $(compgen -W "add del list security" -- "${cur}") )
@@ -28,6 +28,9 @@ _lnmp_completion() {
                 COMPREPLY=( $(compgen -W "php-script-guard unknown-host service-logs php-exception-privacy vhost-modes" -- "${cur}") )
             fi
             ;;
+        crowdsec)
+            COMPREPLY=( $(compgen -W "install status inspect rules allow" -- "${cur}") )
+            ;;
         upgrade)
             COMPREPLY=( $(compgen -W "plan inspect adopt apply cleanup" -- "${cur}") )
             ;;
@@ -41,6 +44,14 @@ _lnmp_completion() {
                 COMPREPLY=( $(compgen -W "--dry-run" -- "${cur}") )
             fi
             ;;
+        rules)
+            [[ "${COMP_WORDS[1]}" = "crowdsec" ]] \
+                && COMPREPLY=( $(compgen -W "update" -- "${cur}") )
+            ;;
+        allow)
+            [[ "${COMP_WORDS[1]}" = "crowdsec" ]] \
+                && COMPREPLY=( $(compgen -W "add" -- "${cur}") )
+            ;;
         addons)
             COMPREPLY=( $(compgen -W "install uninstall list" -- "${cur}") )
             ;;
@@ -53,7 +64,12 @@ _lnmp_completion() {
         install)
             if [[ "${COMP_WORDS[1]}" = "ssl" ]]; then
                 COMPREPLY=( $(compgen -W "--domains --webroot --keytype --challenge --dns-provider --dns-credentials --dns-sleep --no-vhost-update" -- "${cur}") )
+            elif [[ "${COMP_WORDS[1]}" = "crowdsec" ]]; then
+                COMPREPLY=( $(compgen -W "--role --listen --controller-node --lapi-url --machine-credentials --bouncer-key-file" -- "${cur}") )
             fi
+            ;;
+        --role)
+            COMPREPLY=( $(compgen -W "standalone controller node" -- "${cur}") )
             ;;
         self)
             if [[ "${COMP_WORDS[1]}" = "ssl" ]]; then

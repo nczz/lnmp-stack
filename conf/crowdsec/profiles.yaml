@@ -1,0 +1,10 @@
+# High-confidence decisions are shared by every registered remediation component.
+# Browser challenge is intentionally not emitted here: API and webhook vhosts
+# must remain non-interactive, and optional edge challenge is configured apart.
+name: lnmp_default_ip_remediation
+filters:
+  - Alert.Remediation == true && Alert.GetScope() == "Ip"
+decisions:
+  - type: ban
+    duration: 4h
+on_success: break

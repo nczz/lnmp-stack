@@ -226,7 +226,8 @@ _deploy_nginx_conf() {
 
     # Install the stable per-vhost policy selector. Optional security engines
     # consume this variable without rewriting operator vhost configuration.
-    mkdir -p /usr/local/nginx/conf/security/vhost_modes.d
+    mkdir -p /usr/local/nginx/conf/security/vhost_modes.d \
+        /usr/local/nginx/conf/security/enforcement.d
     _vhost_security_render_map /usr/local/nginx/conf/security/vhost_security.conf
 
     # Copy rewrite rules

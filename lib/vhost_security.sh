@@ -25,18 +25,21 @@ vhost_security_mode_path() {
 }
 
 vhost_security_is_ready() {
-    local conf_dir main map_file modes_dir
+    local conf_dir main map_file modes_dir enforcement_dir
     conf_dir=$(_vhost_security_conf_dir)
     main="${conf_dir}/nginx.conf"
     map_file="${conf_dir}/security/vhost_security.conf"
     modes_dir=$(_vhost_security_modes_dir)
+    enforcement_dir="${conf_dir}/security/enforcement.d"
 
     [[ -f "$main" && ! -L "$main" && -f "$map_file" && ! -L "$map_file" \
-        && -d "$modes_dir" && ! -L "$modes_dir" ]] || return 1
+        && -d "$modes_dir" && ! -L "$modes_dir" \
+        && -d "$enforcement_dir" && ! -L "$enforcement_dir" ]] || return 1
     grep -Eq '^[[:space:]]*include[[:space:]]+security/vhost_security\.conf[[:space:]]*;' "$main" \
         && grep -Eq "^[[:space:]]*map[[:space:]]+\\\$host[[:space:]]+\\\$lnmp_security_mode[[:space:]]*\\{" "$map_file" \
         && grep -Eq '^[[:space:]]*default[[:space:]]+(managed|api|webhook|observe|unmanaged)[[:space:]]*;' "$map_file" \
-        && grep -Eq '^[[:space:]]*include[[:space:]]+security/vhost_modes\.d/\*\.conf[[:space:]]*;' "$map_file"
+        && grep -Eq '^[[:space:]]*include[[:space:]]+security/vhost_modes\.d/\*\.conf[[:space:]]*;' "$map_file" \
+        && grep -Eq '^[[:space:]]*include[[:space:]]+security/enforcement\.d/\*\.conf[[:space:]]*;' "$map_file"
 }
 
 vhost_security_require_ready() {
@@ -329,7 +332,7 @@ _vhost_security_restore_repair() {
 }
 
 _repair_vhost_security_modes() {
-    local conf_dir nginx_conf security_dir modes_dir map_file nginx_temp map_temp path render_rc
+    local conf_dir nginx_conf security_dir modes_dir enforcement_dir map_file nginx_temp map_temp path render_rc
     local backup_root backup_dir nginx_backup=ABSENT map_backup=ABSENT changed=0
     local nginx_bin="${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
     local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
@@ -339,6 +342,7 @@ _repair_vhost_security_modes() {
     nginx_conf="${conf_dir}/nginx.conf"
     security_dir="${conf_dir}/security"
     modes_dir=$(_vhost_security_modes_dir)
+    enforcement_dir="${security_dir}/enforcement.d"
     map_file="${security_dir}/vhost_security.conf"
     backup_root="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
 
@@ -350,7 +354,7 @@ _repair_vhost_security_modes() {
         printf 'Nginx configuration must be a regular, non-symlink file: %s\n' "$nginx_conf" >&2
         return "$EX_UNAVAILABLE"
     }
-    for path in "$security_dir" "$modes_dir"; do
+    for path in "$security_dir" "$modes_dir" "$enforcement_dir"; do
         [[ ! -L "$path" ]] || {
             printf 'Refusing symlinked Nginx security directory: %s\n' "$path" >&2
             return 1
@@ -388,7 +392,7 @@ _repair_vhost_security_modes() {
         printf 'Cannot locate the Nginx HTTP include section; no files changed.\n' >&2
         return 1
     fi
-    mkdir -p "$security_dir" "$modes_dir" || {
+    mkdir -p "$security_dir" "$modes_dir" "$enforcement_dir" || {
         rm -f -- "$nginx_temp"
         return 1
     }

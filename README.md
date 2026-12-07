@@ -55,6 +55,8 @@ clear error instead of installing an incompatible binary.
 | Composer | 2.11.3 | Verified PHAR |
 | WP-CLI | 2.12.0 | Verified PHAR |
 | acme.sh | 3.1.7 | Verified official tarball |
+| CrowdSec | 1.8.2 | Verified official x86_64 release (optional) |
+| CrowdSec Nginx bouncer | 1.2.6 | Verified Lua remediation component (optional) |
 
 The complete pinned security baseline was reviewed on **2026-12-03**. Nginx
 1.30.8 fixes CVE-2026-132779. The embedded OpenSSL 3.5.10 official release
@@ -490,6 +492,92 @@ Generated PHP locations include the shared `php_fastcgi.conf` policy, which
 returns 404 for nonexistent scripts before a request reaches PHP-FPM.
 For existing vhosts, `lnmp --yes security php-script-guard` applies the same
 guard transactionally without replacing unrelated directives.
+
+## Shared CrowdSec Protection (Optional)
+
+CrowdSec is opt-in and does not require Cloudflare or another upstream proxy.
+The local Nginx bouncer enforces shared high-confidence decisions for
+`managed`, `api`, and `webhook` vhosts. `observe` records Nginx activity
+without request enforcement; `unmanaged` skips optional dynamic enforcement.
+ACME HTTP-01 paths always bypass remediation.
+
+The pinned bouncer requires Nginx to have been built with Lua. Existing hosts
+are never recompiled automatically:
+
+```bash
+# Set before a fresh Nginx install, or review then explicitly upgrade Nginx.
+Enable_Nginx_Lua='y'
+
+# One host: log processor + LAPI + AppSec + Nginx bouncer.
+lnmp --yes crowdsec install --role standalone
+
+# Shared controller. An active default-deny UFW policy is required. Each
+# repeatable source CIDR becomes the only managed path to the private LAPI.
+lnmp --yes crowdsec install --role controller --listen 10.0.0.5:8080 \
+  --controller-node 10.0.0.8/32 \
+  --controller-node 10.0.0.9/32
+```
+
+For each node, generate one machine credential file and a bouncer key on the
+controller, transfer them over a secure channel, and keep each file mode 600:
+
+```bash
+cscli machines add web-02 -f /root/web-02-machine.yaml
+cscli bouncers add web-02-nginx -o raw > /root/web-02-bouncer.key
+chmod 600 /root/web-02-machine.yaml /root/web-02-bouncer.key
+
+lnmp --yes crowdsec install --role node \
+  --lapi-url http://10.0.0.5:8080 \
+  --machine-credentials /root/web-02-machine.yaml \
+  --bouncer-key-file /root/web-02-bouncer.key
+```
+
+Secrets are accepted only through operator-owned, non-symlink private files;
+they are never accepted as command values or printed. Installation requires an
+IP-literal LAPI URL, requires the machine credential file to name that same
+endpoint, disables curl user configuration and proxies for the secret-safe
+authentication probe, and verifies both machine credentials and the bouncer
+key before enabling Nginx enforcement. The controller LAPI is plain HTTP
+unless the operator supplies a private TLS/VPN transport, so it must not be
+exposed directly to the Internet. Controller installation rejects loopback
+listeners and public, loopback, link-local, or all-address source CIDRs. It
+requires active default-deny UFW and transactionally inserts source-scoped
+private/VPN node allows followed by an explicit catch-all deny ahead of every
+existing rule, so broad, ranged, or application-profile rules cannot expose
+new LAPI connections. Equivalent pre-existing rules are rejected rather than
+reordered or adopted; final order is verified and rollback removes only rules
+recorded as newly inserted.
+
+Default content installs Nginx detection, virtual patching, generic AppSec
+rules, and CrowdSec's maintained good-actor whitelist (including verified
+search crawlers). It does not install full OWASP CRS or emit CAPTCHA decisions.
+This keeps API/webhook traffic non-interactive. Static operator allowlists take
+effect immediately:
+
+```bash
+# Run on a standalone host or the controller; nodes consume that shared state.
+lnmp --yes crowdsec allow add 192.0.2.0/24
+```
+
+Hub content updates do not reinstall binaries and are transactional:
+
+```bash
+lnmp crowdsec status
+lnmp crowdsec inspect
+lnmp --yes crowdsec rules update
+```
+
+Rule updates back up the active Hub under `/var/backups/lnmp/`, validate the
+complete engine configuration, reload only a healthy service, and verify the
+restored service after rollback. A failed rule or firewall rollback is retained
+and reported as `rollback-failed` or exit `75`, respectively. Interrupted fresh
+installations remove only paths and version state proven absent at preflight;
+pre-existing role/version records are rejected. The systemd sandbox exposes
+`/home/wwwlogs` read-only so Nginx acquisition remains functional without
+exposing hosted application trees. Engine and bouncer binaries remain immutable
+pins in `versions.conf`.
+The official engine release pin is currently x86_64; other architectures stop
+with exit 69 rather than installing an unreviewed build.
 
 ## SSL Certificate Management
 

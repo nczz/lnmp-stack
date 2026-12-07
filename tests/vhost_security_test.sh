@@ -84,6 +84,9 @@ assert_eq 1 "$(grep -Fc 'include security/vhost_security.conf;' "${CONF_DIR}/ngi
 assert_line '    default managed;' "${CONF_DIR}/security/vhost_security.conf" 'default mode'
 [[ -d "$VHOST_SECURITY_DIR" ]] || fail 'mode directory missing'
 REPAIR_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/repair.out")
+assert_line 'include security/enforcement.d/*.conf;' \
+    "${CONF_DIR}/security/vhost_security.conf" 'enforcement include'
+[[ -d "${CONF_DIR}/security/enforcement.d" ]] || fail 'enforcement directory missing'
 assert_eq completed "$(cat "${REPAIR_BACKUP}/status")" 'repair backup status'
 assert_eq 1 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" 'repair reload count'
 
@@ -97,6 +100,7 @@ cat > "${CONF_DIR}/security/vhost_security.conf" <<'EOF'
 #     default managed;
 #     include security/vhost_modes.d/*.conf;
 # }
+# include security/enforcement.d/*.conf;
 EOF
 if vhost_security_is_ready; then
     fail 'commented selector markers passed readiness'
@@ -106,6 +110,8 @@ assert_line '    default managed;' "${CONF_DIR}/security/vhost_security.conf" \
     'canonical map replacement'
 assert_line '    include security/vhost_modes.d/*.conf;' \
     "${CONF_DIR}/security/vhost_security.conf" 'canonical mode include'
+assert_line 'include security/enforcement.d/*.conf;' \
+    "${CONF_DIR}/security/vhost_security.conf" 'canonical enforcement include'
 assert_eq 2 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" \
     'canonical map replacement reload count'
 

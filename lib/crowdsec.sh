@@ -1,0 +1,773 @@
+#!/usr/bin/env bash
+# lib/crowdsec.sh — Pinned CrowdSec engine and Nginx remediation management.
+# shellcheck disable=SC2154  # Version pins and cur_dir are provided by sourced files.
+
+CROWDSEC_CONFIG_DIR="${CROWDSEC_CONFIG_DIR:-/etc/crowdsec}"
+CROWDSEC_DATA_DIR="${CROWDSEC_DATA_DIR:-/var/lib/crowdsec}"
+CROWDSEC_PLUGIN_DIR="${CROWDSEC_PLUGIN_DIR:-/usr/local/lib/crowdsec/plugins}"
+CROWDSEC_BIN="${CROWDSEC_BIN:-/usr/local/bin/crowdsec}"
+CSCLI_BIN="${CSCLI_BIN:-/usr/local/bin/cscli}"
+CROWDSEC_SERVICE_FILE="${CROWDSEC_SERVICE_FILE:-/etc/systemd/system/crowdsec.service}"
+CROWDSEC_ROLE_FILE="${CROWDSEC_ROLE_FILE:-/var/lib/lnmp/crowdsec-role}"
+CROWDSEC_LUA_DIR="${CROWDSEC_LUA_DIR:-/usr/local/lua/crowdsec}"
+CROWDSEC_LUA_DATA_DIR="${CROWDSEC_LUA_DATA_DIR:-/var/lib/crowdsec/lua}"
+CROWDSEC_BOUNCER_CONFIG="${CROWDSEC_BOUNCER_CONFIG:-/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf}"
+CROWDSEC_ENFORCEMENT_FILE="${CROWDSEC_ENFORCEMENT_FILE:-${LNMP_NGINX_CONF_DIR:-/usr/local/nginx/conf}/security/enforcement.d/crowdsec.conf}"
+CROWDSEC_SYSTEMCTL="${CROWDSEC_SYSTEMCTL:-systemctl}"
+CROWDSEC_NGINX_BIN="${CROWDSEC_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
+CROWDSEC_BACKUP_ROOT="${CROWDSEC_BACKUP_ROOT:-/var/backups/lnmp}"
+
+crowdsec_validate_role() {
+    case "$1" in
+        standalone|controller|node) return 0 ;;
+        *) printf "Invalid CrowdSec role '%s'. Use standalone, controller, or node.\n" "$1" >&2; return "$EX_USAGE" ;;
+    esac
+}
+
+crowdsec_validate_url() {
+    local url="$1"
+    python3 - "$url" <<'PY' >/dev/null 2>&1 || {
+import ipaddress, sys
+from urllib.parse import urlsplit
+try:
+    parsed = urlsplit(sys.argv[1])
+    valid = (
+        parsed.scheme in ("http", "https")
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.hostname is not None
+        and parsed.port is not None
+        and parsed.path in ("", "/")
+        and not parsed.query
+        and not parsed.fragment
+    )
+    if valid:
+        ipaddress.ip_address(parsed.hostname)
+except (ValueError, TypeError):
+    valid = False
+raise SystemExit(0 if valid else 1)
+PY
+        printf "Invalid LAPI URL '%s'. Use http(s)://IP-literal:port without credentials or a path.\n" \
+            "$url" >&2
+        return "$EX_USAGE"
+    }
+}
+
+crowdsec_validate_listen() {
+    local listen="$1" port
+    [[ "$listen" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[1-9][0-9]{0,4}$ \
+        || "$listen" =~ ^\[[0-9A-Fa-f:]+\]:[1-9][0-9]{0,4}$ ]] || {
+        printf "Invalid LAPI listen address '%s'. Use IP:port.\n" "$listen" >&2
+        return "$EX_USAGE"
+    }
+    port="${listen##*:}"
+    (( port <= 65535 )) || {
+        printf 'LAPI port is out of range: %s\n' "$port" >&2
+        return "$EX_USAGE"
+    }
+}
+
+crowdsec_validate_role_listen() {
+    local role="$1" listen="$2" host kind
+    crowdsec_validate_listen "$listen" || return $?
+    host="${listen%:*}"
+    host="${host#[}"
+    host="${host%]}"
+    if [[ "$role" = standalone ]]; then kind=loopback; else kind=private; fi
+    python3 - "$role" "$host" <<'PY' >/dev/null 2>&1 || {
+import ipaddress, sys
+role, value = sys.argv[1:]
+address = ipaddress.ip_address(value)
+if role == "standalone":
+    raise SystemExit(0 if address.is_loopback else 1)
+if role == "controller":
+    raise SystemExit(0 if not address.is_global and not address.is_unspecified and not address.is_multicast and not address.is_loopback and not address.is_link_local else 1)
+raise SystemExit(1)
+PY
+        printf '%s role requires a %s LAPI address, not %s.\n' \
+            "$role" "$kind" "$host" >&2
+        return "$EX_USAGE"
+    }
+}
+
+_crowdsec_local_url() {
+    local listen="$1" host port
+    host="${listen%:*}"
+    port="${listen##*:}"
+    case "$host" in 0.0.0.0|'[::]') host=127.0.0.1 ;; esac
+    printf 'http://%s:%s' "$host" "$port"
+}
+
+crowdsec_render_config() {
+    local role="$1" listen="$2" output="$3"
+    crowdsec_validate_role "$role" || return $?
+    [[ "$role" = node ]] || crowdsec_validate_role_listen "$role" "$listen" || return $?
+
+    cat > "$output" <<EOF
+common:
+  daemonize: true
+  log_media: file
+  log_level: info
+  log_dir: /var/log/
+  log_max_size: 20
+  compress_logs: true
+  log_max_files: 10
+config_paths:
+  config_dir: ${CROWDSEC_CONFIG_DIR}/
+  data_dir: ${CROWDSEC_DATA_DIR}/data/
+  simulation_path: ${CROWDSEC_CONFIG_DIR}/simulation.yaml
+  hub_dir: ${CROWDSEC_CONFIG_DIR}/hub/
+  index_path: ${CROWDSEC_CONFIG_DIR}/hub/.index.json
+  notification_dir: ${CROWDSEC_CONFIG_DIR}/notifications/
+  plugin_dir: ${CROWDSEC_PLUGIN_DIR}/
+crowdsec_service:
+  acquisition_dir: ${CROWDSEC_CONFIG_DIR}/acquis.d
+  parser_routines: 1
+cscli:
+  output: human
+  color: auto
+db_config:
+  log_level: info
+  type: sqlite
+  db_path: ${CROWDSEC_DATA_DIR}/data/crowdsec.db
+  flush:
+    max_items: 5000
+    max_age: 7d
+plugin_config:
+  user: nobody
+  group: nogroup
+api:
+  client:
+    insecure_skip_verify: false
+    credentials_path: ${CROWDSEC_CONFIG_DIR}/local_api_credentials.yaml
+EOF
+    if [[ "$role" != node ]]; then
+        cat >> "$output" <<EOF
+  server:
+    log_level: info
+    listen_uri: ${listen}
+    profiles_path: ${CROWDSEC_CONFIG_DIR}/profiles.yaml
+    console_path: ${CROWDSEC_CONFIG_DIR}/console.yaml
+    online_client:
+      credentials_path: ${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml
+    trusted_ips:
+      - 127.0.0.1
+      - ::1
+EOF
+    fi
+    cat >> "$output" <<EOF
+prometheus:
+  enabled: true
+  level: full
+  listen_addr: 127.0.0.1
+  listen_port: 6060
+EOF
+    chmod 0600 "$output"
+}
+
+_crowdsec_render_service() {
+    local output="$1"
+    sed -e "s|{{CROWDSEC_BIN}}|${CROWDSEC_BIN}|g" \
+        -e "s|{{CONFIG_FILE}}|${CROWDSEC_CONFIG_DIR}/config.yaml|g" \
+        -e "s|{{CONFIG_DIR}}|${CROWDSEC_CONFIG_DIR}|g" \
+        -e "s|{{DATA_DIR}}|${CROWDSEC_DATA_DIR}|g" \
+        "${cur_dir}/conf/crowdsec/crowdsec.service" > "$output"
+}
+
+_crowdsec_run_cscli() {
+    timeout --signal=TERM --kill-after=5s 120s \
+        "$CSCLI_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" "$@" </dev/null
+}
+
+_crowdsec_copy_private_file() {
+    local source="$1" target="$2"
+    validate_private_file "CrowdSec credential file" "$source"
+    install -m 0600 "$source" "$target"
+}
+
+_crowdsec_bouncer_key() {
+    local key_file="$1" key
+    if [[ -n "$key_file" ]]; then
+        validate_private_file "CrowdSec bouncer key file" "$key_file"
+        IFS= read -r key < "$key_file"
+    else
+        key=$(_crowdsec_run_cscli bouncers add "lnmp-$(hostname)" -o raw) || return 1
+    fi
+    [[ "$key" =~ ^[A-Za-z0-9+/=_-]{20,}$ ]] || {
+        printf 'CrowdSec bouncer key is empty or malformed.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    printf '%s' "$key"
+}
+
+_crowdsec_verify_bouncer_key() {
+    local api_url="${1%/}" key="$2"
+    command -v curl >/dev/null 2>&1 || {
+        printf 'curl is required to verify CrowdSec bouncer credentials.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    printf 'header = "X-Api-Key: %s"\n' "$key" \
+        | curl -q --noproxy '*' --config - --fail --silent --show-error \
+            --connect-timeout 5 --max-time 10 \
+            --output /dev/null "${api_url}/v1/decisions?ip=127.0.0.1"
+}
+
+crowdsec_validate_machine_credentials_target() {
+    local file="$1" expected="${2%/}"
+    python3 - "$file" "$expected" <<'PY' >/dev/null 2>&1 || {
+import re, sys
+actual = None
+with open(sys.argv[1], encoding="utf-8") as stream:
+    for line in stream:
+        match = re.match(r"^\s*url\s*:\s*(.*?)\s*$", line)
+        if match:
+            actual = match.group(1).strip().strip("'\"").rstrip("/")
+            break
+raise SystemExit(0 if actual and actual == sys.argv[2] else 1)
+PY
+        printf 'CrowdSec machine credentials do not target the selected --lapi-url.\n' >&2
+        return "$EX_USAGE"
+    }
+}
+
+_crowdsec_install_engine_files() {
+    local release_dir="$1" role="$2" listen="$3" machine_credentials="$4"
+    local config_file="${CROWDSEC_CONFIG_DIR}/config.yaml" file plugin name
+
+    install -d -m 0750 "$CROWDSEC_CONFIG_DIR" "${CROWDSEC_CONFIG_DIR}/acquis.d" \
+        "${CROWDSEC_CONFIG_DIR}/hub" "${CROWDSEC_CONFIG_DIR}/notifications" || return 1
+    install -d -m 0750 "${CROWDSEC_DATA_DIR}/data" "$CROWDSEC_PLUGIN_DIR" || return 1
+    install -m 0755 "${release_dir}/cmd/crowdsec/crowdsec" "$CROWDSEC_BIN" || return 1
+    install -m 0755 "${release_dir}/cmd/crowdsec-cli/cscli" "$CSCLI_BIN" || return 1
+
+    cp -a "${release_dir}/config/patterns" "$CROWDSEC_CONFIG_DIR/" || return 1
+    for file in simulation.yaml console.yaml online_api_credentials.yaml local_api_credentials.yaml; do
+        install -m 0600 "${release_dir}/config/${file}" "${CROWDSEC_CONFIG_DIR}/${file}" \
+            || return 1
+    done
+    install -m 0644 "${cur_dir}/conf/crowdsec/profiles.yaml" \
+        "${CROWDSEC_CONFIG_DIR}/profiles.yaml" || return 1
+    install -m 0644 "${cur_dir}/conf/crowdsec/nginx.yaml" \
+        "${CROWDSEC_CONFIG_DIR}/acquis.d/nginx.yaml" || return 1
+    install -m 0644 "${cur_dir}/conf/crowdsec/appsec.yaml" \
+        "${CROWDSEC_CONFIG_DIR}/acquis.d/appsec.yaml" || return 1
+    crowdsec_render_config "$role" "$listen" "$config_file" || return $?
+    if [[ "$role" = node ]]; then
+        _crowdsec_copy_private_file "$machine_credentials" \
+            "${CROWDSEC_CONFIG_DIR}/local_api_credentials.yaml" || return $?
+    fi
+
+    for name in http slack splunk email sentinel file; do
+        plugin="${release_dir}/cmd/notification-${name}/notification-${name}"
+        [[ -f "$plugin" ]] || continue
+        install -m 0755 "$plugin" "${CROWDSEC_PLUGIN_DIR}/notification-${name}" || return 1
+        install -m 0600 "${release_dir}/cmd/notification-${name}/${name}.yaml" \
+            "${CROWDSEC_CONFIG_DIR}/notifications/${name}.yaml" || return 1
+    done
+    _crowdsec_render_service "$CROWDSEC_SERVICE_FILE" || return 1
+    chmod 0644 "$CROWDSEC_SERVICE_FILE" || return 1
+}
+
+_crowdsec_install_hub() {
+    _crowdsec_run_cscli hub update || return "$EX_TEMPFAIL"
+    _crowdsec_run_cscli collections install crowdsecurity/nginx \
+        crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules \
+        crowdsecurity/whitelist-good-actors || return "$EX_TEMPFAIL"
+}
+
+_crowdsec_install_bouncer() {
+    local source_dir="$1" api_url="$2" key="$3" appsec="$4"
+    local config_dir enforcement_dir
+    config_dir=$(dirname "$CROWDSEC_BOUNCER_CONFIG") || return 1
+    enforcement_dir=$(dirname "$CROWDSEC_ENFORCEMENT_FILE") || return 1
+
+    install -d -m 0750 "$config_dir" || return 1
+    install -d -m 0755 "$CROWDSEC_LUA_DIR" "${CROWDSEC_LUA_DATA_DIR}/templates" \
+        "$enforcement_dir" || return 1
+    cp -a "${source_dir}/lua-mod/lib/." "$CROWDSEC_LUA_DIR/" || return 1
+    install -m 0644 "${source_dir}/lua-mod/templates/ban.html" \
+        "${CROWDSEC_LUA_DATA_DIR}/templates/ban.html" || return 1
+    install -m 0644 "${source_dir}/lua-mod/templates/captcha.html" \
+        "${CROWDSEC_LUA_DATA_DIR}/templates/captcha.html" || return 1
+    cat > "$CROWDSEC_BOUNCER_CONFIG" <<EOF
+ENABLED=true
+API_URL=${api_url}
+API_KEY=${key}
+USE_TLS_AUTH=false
+CACHE_EXPIRATION=1
+BOUNCING_ON_TYPE=all
+FALLBACK_REMEDIATION=ban
+REQUEST_TIMEOUT=3000
+UPDATE_FREQUENCY=10
+ENABLE_INTERNAL=false
+MODE=stream
+SCENARIOS_CONTAINING=
+SCENARIOS_NOT_CONTAINING=
+EXCLUDE_LOCATION=
+BAN_TEMPLATE_PATH=${CROWDSEC_LUA_DATA_DIR}/templates/ban.html
+REDIRECT_LOCATION=
+RET_CODE=403
+CAPTCHA_PROVIDER=
+SECRET_KEY=
+SITE_KEY=
+CAPTCHA_TEMPLATE_PATH=${CROWDSEC_LUA_DATA_DIR}/templates/captcha.html
+CAPTCHA_EXPIRATION=3600
+APPSEC_URL=${appsec}
+APPSEC_FAILURE_ACTION=passthrough
+APPSEC_CONNECT_TIMEOUT=100
+APPSEC_SEND_TIMEOUT=100
+APPSEC_PROCESS_TIMEOUT=1000
+ALWAYS_SEND_TO_APPSEC=false
+APPSEC_DROP_UNREADABLE_BODY=false
+SSL_VERIFY=true
+EOF
+    chmod 0600 "$CROWDSEC_BOUNCER_CONFIG" || return 1
+    sed "s|{{BOUNCER_VERSION}}|${CROWDSEC_NGINX_BOUNCER_VER}|g" \
+        "${cur_dir}/conf/nginx/crowdsec_enforcement.conf" > "$CROWDSEC_ENFORCEMENT_FILE" \
+        || return 1
+    chmod 0644 "$CROWDSEC_ENFORCEMENT_FILE" || return 1
+}
+
+crowdsec_validate_node_cidr() {
+    local value="$1"
+    python3 - "$value" <<'PY' >/dev/null 2>&1 || {
+import ipaddress, sys
+network = ipaddress.ip_network(sys.argv[1], strict=False)
+if (
+    network.prefixlen == 0
+    or network.is_global
+    or network.is_unspecified
+    or network.is_multicast
+    or network.is_loopback
+    or network.is_link_local
+):
+    raise SystemExit(1)
+PY
+        printf 'Invalid controller node CIDR: %s\n' "$value" >&2
+        return "$EX_USAGE"
+    }
+}
+
+_crowdsec_controller_firewall_preflight() {
+    local listen="$1" host status cidr version
+    shift
+    (( $# > 0 )) || {
+        printf 'Controller role requires at least one --controller-node CIDR.\n' >&2
+        return "$EX_USAGE"
+    }
+    command -v ufw >/dev/null 2>&1 || {
+        printf 'Controller role requires an active UFW firewall for source-restricted LAPI access.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    status=$(LC_ALL=C ufw status verbose 2>/dev/null) || return "$EX_UNAVAILABLE"
+    if ! grep -Fq 'Status: active' <<< "$status" \
+            || ! grep -Eq 'Default: deny \(incoming\)' <<< "$status"; then
+        printf 'Controller role requires active UFW with default-deny incoming policy.\n' >&2
+        return "$EX_UNAVAILABLE"
+    fi
+    host="${listen%:*}"
+    host="${host#[}"
+    host="${host%]}"
+    for cidr in "$@"; do
+        crowdsec_validate_node_cidr "$cidr" || return $?
+        version=$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_network(sys.argv[1], strict=False).version)' "$cidr")
+        if [[ "$host" = *:* && "$version" != 6 ]] || [[ "$host" != *:* && "$version" != 4 ]]; then
+            printf 'Controller listener and node CIDR address families differ: %s, %s\n' \
+                "$listen" "$cidr" >&2
+            return "$EX_USAGE"
+        fi
+    done
+}
+
+_crowdsec_ufw_insert() {
+    local output
+    output=$(LC_ALL=C ufw "$@" 2>&1) || {
+        printf 'Failed to insert a CrowdSec controller UFW rule.\n' >&2
+        return "$EX_TEMPFAIL"
+    }
+    if grep -Fqi 'Skipping' <<< "$output"; then
+        printf 'An equivalent UFW rule already exists; refusing to reorder or own it.\n' >&2
+        return "$EX_USAGE"
+    fi
+}
+
+_crowdsec_controller_firewall_verify() {
+    local expected_allows="$1" status managed first last total deny_count expected_last
+    status=$(LC_ALL=C ufw status numbered 2>/dev/null) || return "$EX_TEMPFAIL"
+    managed=$(grep -F 'lnmp-crowdsec-controller' <<< "$status" || true)
+    total=$(grep -Fc 'lnmp-crowdsec-controller' <<< "$status")
+    deny_count=$(grep -Fc 'lnmp-crowdsec-controller-deny' <<< "$status")
+    [[ "$total" = "$((expected_allows + 1))" && "$deny_count" = 1 ]] || {
+        printf 'CrowdSec controller UFW rule count verification failed.\n' >&2
+        return "$EX_TEMPFAIL"
+    }
+    first=$(head -n 1 <<< "$managed")
+    last=$(tail -n 1 <<< "$managed")
+    expected_last=$((expected_allows + 1))
+    [[ "$first" =~ ^[[:space:]]*\[[[:space:]]*1\] \
+        && "$last" =~ ^[[:space:]]*\[[[:space:]]*${expected_last}\] \
+        && "$last" = *'lnmp-crowdsec-controller-deny'* ]] || {
+        printf 'CrowdSec controller UFW rule ordering verification failed.\n' >&2
+        return "$EX_TEMPFAIL"
+    }
+}
+
+_crowdsec_record_firewall_owner() {
+    local path="$1" value="$2" append="$3"
+    python3 - "$path" "$value" "$append" <<'PY'
+import os, sys
+path, value, append = sys.argv[1:]
+flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append == "yes" else os.O_TRUNC)
+fd = os.open(path, flags, 0o600)
+try:
+    os.fchmod(fd, 0o600)
+    os.write(fd, (value + "\n").encode())
+    os.fsync(fd)
+finally:
+    os.close(fd)
+directory = os.open(os.path.dirname(path), os.O_RDONLY)
+try:
+    os.fsync(directory)
+finally:
+    os.close(directory)
+PY
+}
+
+_crowdsec_ufw_insert_owned() (
+    local kind="$1" state_dir="$2" host="$3" port="$4" cidr="${5:-}"
+    local pending_signal=0 delete_rc=0 record_failed=0
+    trap 'pending_signal=130' INT
+    trap 'pending_signal=143' TERM
+    export CROWDSEC_UFW_OWNER_PID="$BASHPID"
+
+    if [[ "$kind" = deny ]]; then
+        _crowdsec_ufw_insert insert 1 deny proto tcp from any to "$host" port "$port" \
+            comment 'lnmp-crowdsec-controller-deny' || return $?
+        if ! _crowdsec_record_firewall_owner "${state_dir}/deny" owned no 2>/dev/null; then
+            record_failed=1
+            ufw --force delete deny proto tcp from any to "$host" port "$port" \
+                >/dev/null 2>&1 || delete_rc=1
+        fi
+    else
+        _crowdsec_ufw_insert insert 1 allow proto tcp from "$cidr" to "$host" port "$port" \
+            comment 'lnmp-crowdsec-controller' || return $?
+        if ! _crowdsec_record_firewall_owner "${state_dir}/allows" "$cidr" yes 2>/dev/null; then
+            record_failed=1
+            ufw --force delete allow proto tcp from "$cidr" to "$host" port "$port" \
+                >/dev/null 2>&1 || delete_rc=1
+        fi
+    fi
+    if (( delete_rc != 0 )); then
+        printf 'Failed to record or remove a newly inserted CrowdSec UFW rule.\n' >&2
+        return "$EX_TEMPFAIL"
+    fi
+    if (( record_failed != 0 )); then
+        printf 'Failed to record CrowdSec UFW rule ownership; insertion was reverted.\n' >&2
+        return "$EX_TEMPFAIL"
+    fi
+    (( pending_signal == 0 )) || return "$pending_signal"
+)
+
+_crowdsec_controller_firewall_add() {
+    local listen="$1" state_dir="$2" host port cidr
+    shift 2
+    host="${listen%:*}"
+    host="${host#[}"
+    host="${host%]}"
+    port="${listen##*:}"
+    install -d -m 0700 "$state_dir" || return 1
+    _crowdsec_ufw_insert_owned deny "$state_dir" "$host" "$port" || return $?
+    for cidr in "$@"; do
+        _crowdsec_ufw_insert_owned allow "$state_dir" "$host" "$port" "$cidr" || return $?
+    done
+    _crowdsec_controller_firewall_verify "$#" || return $?
+}
+
+_crowdsec_controller_firewall_remove() {
+    local listen="$1" state_dir="$2" host port cidr rc=0
+    host="${listen%:*}"
+    host="${host#[}"
+    host="${host%]}"
+    port="${listen##*:}"
+    if [[ -r "${state_dir}/allows" ]]; then
+        while IFS= read -r cidr; do
+            ufw --force delete allow proto tcp from "$cidr" to "$host" port "$port" \
+                >/dev/null 2>&1 || rc=1
+        done < "${state_dir}/allows"
+    fi
+    if [[ -f "${state_dir}/deny" ]]; then
+        ufw --force delete deny proto tcp from any to "$host" port "$port" \
+            >/dev/null 2>&1 || rc=1
+    fi
+    (( rc == 0 )) || {
+        printf 'Failed to remove one or more CrowdSec controller UFW rules.\n' >&2
+        return "$EX_TEMPFAIL"
+    }
+}
+
+_crowdsec_install_preflight() {
+    local role="$1" machine_credentials="$2" bouncer_key_file="$3" lapi_url="${4:-}" target
+    [[ "$(uname -m)" = x86_64 ]] || {
+        printf 'CrowdSec pinned release binary supports x86_64 only; refusing an architecture gap.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -x "$CROWDSEC_NGINX_BIN" ]] || {
+        printf 'Nginx binary is unavailable: %s\n' "$CROWDSEC_NGINX_BIN" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    "$CROWDSEC_NGINX_BIN" -V 2>&1 | grep -q 'lua-nginx-module' || {
+        printf '%s\n' "Nginx lacks the Lua module. Set Enable_Nginx_Lua='y' and run an explicit Nginx install/upgrade first." >&2
+        return "$EX_UNAVAILABLE"
+    }
+    for target in "$CROWDSEC_CONFIG_DIR" "$CROWDSEC_DATA_DIR" "$CROWDSEC_PLUGIN_DIR" \
+            "$CROWDSEC_BIN" "$CSCLI_BIN" "$CROWDSEC_SERVICE_FILE" "$CROWDSEC_ROLE_FILE" \
+            "$CROWDSEC_LUA_DIR" "$CROWDSEC_LUA_DATA_DIR" "$CROWDSEC_BOUNCER_CONFIG" \
+            "$CROWDSEC_ENFORCEMENT_FILE"; do
+        [[ ! -e "$target" && ! -L "$target" ]] || {
+            printf 'CrowdSec managed target already exists; refusing overwrite: %s\n' "$target" >&2
+            return "$EX_USAGE"
+        }
+    done
+    if read_installed_version CROWDSEC >/dev/null 2>&1 \
+            || read_installed_version CROWDSEC_NGINX_BOUNCER >/dev/null 2>&1; then
+        printf 'CrowdSec installed-version state already exists; refusing overwrite.\n' >&2
+        return "$EX_USAGE"
+    fi
+    if [[ "$role" = node ]]; then
+        [[ -n "$machine_credentials" && -n "$bouncer_key_file" ]] || {
+            printf 'Node role requires --machine-credentials and --bouncer-key-file.\n' >&2
+            return "$EX_USAGE"
+        }
+        validate_private_file "CrowdSec machine credentials" "$machine_credentials" || return $?
+        crowdsec_validate_machine_credentials_target "$machine_credentials" "$lapi_url" \
+            || return $?
+    fi
+    [[ -z "$bouncer_key_file" ]] \
+        || validate_private_file "CrowdSec bouncer key file" "$bouncer_key_file"
+}
+
+_crowdsec_install_dependencies() {
+    if dpkg-query -W -f='${Status}' lua-cjson 2>/dev/null | grep -Fq 'install ok installed'; then
+        return 0
+    fi
+    command -v apt-get >/dev/null 2>&1 || {
+        printf 'lua-cjson is required for the CrowdSec Nginx bouncer.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    wait_apt_lock
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends lua-cjson </dev/null
+}
+
+_crowdsec_remove_install() {
+    "$CROWDSEC_SYSTEMCTL" stop crowdsec >/dev/null 2>&1 || true
+    "$CROWDSEC_SYSTEMCTL" disable crowdsec >/dev/null 2>&1 || true
+    rm -rf -- "$CROWDSEC_CONFIG_DIR" "$CROWDSEC_DATA_DIR" "$CROWDSEC_PLUGIN_DIR" \
+        "$CROWDSEC_LUA_DIR" "$CROWDSEC_LUA_DATA_DIR"
+    rm -f -- "$CROWDSEC_BIN" "$CSCLI_BIN" "$CROWDSEC_SERVICE_FILE" \
+        "$CROWDSEC_ROLE_FILE" "$CROWDSEC_ENFORCEMENT_FILE"
+    "$CROWDSEC_SYSTEMCTL" daemon-reload >/dev/null 2>&1 || true
+    "$CROWDSEC_NGINX_BIN" -t >/dev/null 2>&1 \
+        && "$CROWDSEC_SYSTEMCTL" reload nginx >/dev/null 2>&1 || true
+}
+
+crowdsec_install() (
+    local role="$1" listen="$2" lapi_url="$3" machine_credentials="$4" bouncer_key_file="$5"
+    shift 5
+    local controller_nodes=("$@")
+    local archive release_tmp='' release_dir bouncer_tmp='' bouncer_dir key api_url rc=0
+    local firewall_state='' mutation_started=0 firewall_started=0 committed=0
+
+    # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
+    _crowdsec_install_exit() {
+        local exit_code=$? cleanup_failed=0
+        trap - EXIT INT TERM
+        [[ -z "$release_tmp" ]] || rm -rf -- "$release_tmp"
+        [[ -z "$bouncer_tmp" ]] || rm -rf -- "$bouncer_tmp"
+        if (( mutation_started != 0 && committed == 0 )); then
+            _crowdsec_remove_install
+            remove_installed_version CROWDSEC >/dev/null 2>&1 || true
+            remove_installed_version CROWDSEC_NGINX_BOUNCER >/dev/null 2>&1 || true
+            if (( firewall_started != 0 )); then
+                _crowdsec_controller_firewall_remove "$listen" "$firewall_state" \
+                    || cleanup_failed=1
+            fi
+        fi
+        [[ -z "$firewall_state" ]] || rm -rf -- "$firewall_state"
+        if (( cleanup_failed != 0 )); then
+            printf 'CrowdSec installation rollback failed; inspect UFW before retrying.\n' >&2
+            exit "$EX_TEMPFAIL"
+        fi
+        exit "$exit_code"
+    }
+    trap _crowdsec_install_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    crowdsec_validate_role "$role" || return $?
+    if [[ "$role" = node ]]; then
+        crowdsec_validate_url "$lapi_url" || return $?
+    else
+        crowdsec_validate_role_listen "$role" "$listen" || return $?
+    fi
+    _crowdsec_install_preflight "$role" "$machine_credentials" "$bouncer_key_file" "$lapi_url" \
+        || return $?
+    if [[ "$role" = controller ]]; then
+        _crowdsec_controller_firewall_preflight "$listen" "${controller_nodes[@]}" || return $?
+    elif (( ${#controller_nodes[@]} != 0 )); then
+        printf '%s\n' '--controller-node is valid only for controller role.' >&2
+        return "$EX_USAGE"
+    fi
+
+    download_src "CrowdSec ${CROWDSEC_VER}" "$CROWDSEC_URL" "$CROWDSEC_SHA256" || return $?
+    download_src "CrowdSec Nginx bouncer ${CROWDSEC_NGINX_BOUNCER_VER}" \
+        "$CROWDSEC_NGINX_BOUNCER_URL" "$CROWDSEC_NGINX_BOUNCER_SHA256" || return $?
+    archive="${cur_dir}/src/$(basename "$CROWDSEC_URL")"
+    release_tmp=$(mktemp -d) || return 1
+    bouncer_tmp=$(mktemp -d) || return 1
+    tar -xzf "$archive" -C "$release_tmp" || return 1
+    tar -xzf "${cur_dir}/src/$(basename "$CROWDSEC_NGINX_BOUNCER_URL")" -C "$bouncer_tmp" \
+        || return 1
+    release_dir="${release_tmp}/crowdsec-v${CROWDSEC_VER}"
+    bouncer_dir="${bouncer_tmp}/crowdsec-nginx-bouncer-v${CROWDSEC_NGINX_BOUNCER_VER}"
+    [[ -x "${release_dir}/cmd/crowdsec/crowdsec" && -d "${bouncer_dir}/lua-mod/lib" ]] || {
+        printf 'Pinned CrowdSec archive layout is invalid.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    _crowdsec_install_dependencies || return $?
+
+    mutation_started=1
+    if [[ "$role" = controller ]]; then
+        firewall_state=$(mktemp -d) || return 1
+        chmod 0700 "$firewall_state"
+        firewall_started=1
+        _crowdsec_controller_firewall_add "$listen" "$firewall_state" \
+            "${controller_nodes[@]}" || return $?
+    fi
+    _crowdsec_install_engine_files "$release_dir" "$role" "$listen" "$machine_credentials" || rc=$?
+    (( rc != 0 )) || _crowdsec_install_hub || rc=$?
+    if (( rc == 0 )) && [[ "$role" != node ]]; then
+        _crowdsec_run_cscli machines add -a >/dev/null || rc=$?
+    fi
+    if (( rc == 0 )); then
+        if "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
+                && "$CROWDSEC_SYSTEMCTL" daemon-reload \
+                && "$CROWDSEC_SYSTEMCTL" enable crowdsec \
+                && "$CROWDSEC_SYSTEMCTL" restart crowdsec \
+                && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec \
+                && _crowdsec_run_cscli lapi status >/dev/null; then
+            rc=0
+        else
+            rc=$?
+        fi
+    fi
+    if (( rc == 0 )); then
+        key=$(_crowdsec_bouncer_key "$bouncer_key_file") || rc=$?
+    fi
+    if (( rc == 0 )); then
+        if [[ "$role" = node ]]; then
+            api_url="$lapi_url"
+        else
+            api_url=$(_crowdsec_local_url "$listen")
+        fi
+        _crowdsec_verify_bouncer_key "$api_url" "$key" || rc=$?
+    fi
+    if (( rc == 0 )); then
+        _crowdsec_install_bouncer "$bouncer_dir" "$api_url" "$key" \
+            'http://127.0.0.1:7422' || rc=$?
+    fi
+    if (( rc == 0 )); then
+        if "$CROWDSEC_NGINX_BIN" -t \
+                && "$CROWDSEC_SYSTEMCTL" reload nginx \
+                && "$CROWDSEC_SYSTEMCTL" is-active --quiet nginx; then
+            rc=0
+        else
+            rc=$?
+        fi
+    fi
+    if (( rc != 0 )); then
+        printf 'CrowdSec installation failed; new files were removed and Nginx was restored.\n' >&2
+        return "$rc"
+    fi
+
+    install -d -m 0755 "$(dirname "$CROWDSEC_ROLE_FILE")" || return 1
+    printf '%s\n' "$role" > "$CROWDSEC_ROLE_FILE" || return 1
+    chmod 0644 "$CROWDSEC_ROLE_FILE" || return 1
+    record_installed_version CROWDSEC "$CROWDSEC_VER" || return 1
+    record_installed_version CROWDSEC_NGINX_BOUNCER "$CROWDSEC_NGINX_BOUNCER_VER" || return 1
+    committed=1
+    printf 'CrowdSec %s installed with role %s.\n' "$CROWDSEC_VER" "$role"
+)
+
+crowdsec_rules_update() {
+    local backup_dir
+    [[ -x "$CSCLI_BIN" && -f "${CROWDSEC_CONFIG_DIR}/config.yaml" ]] || return "$EX_UNAVAILABLE"
+    mkdir -p "$CROWDSEC_BACKUP_ROOT" || return 1
+    backup_dir=$(mktemp -d "${CROWDSEC_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-crowdsec-rules-XXXXXX") || return 1
+    chmod 0700 "$backup_dir"
+    cp -a "${CROWDSEC_CONFIG_DIR}/hub" "${backup_dir}/hub"
+    printf 'pending\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    if _crowdsec_run_cscli hub update \
+            && _crowdsec_run_cscli hub upgrade \
+            && "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
+            && "$CROWDSEC_SYSTEMCTL" reload crowdsec \
+            && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec; then
+        printf 'completed\n' > "${backup_dir}/status"
+        printf 'CrowdSec rules updated.\nBackup: %s\n' "$backup_dir"
+        return 0
+    fi
+    rm -rf -- "${CROWDSEC_CONFIG_DIR}/hub"
+    cp -a "${backup_dir}/hub" "${CROWDSEC_CONFIG_DIR}/hub"
+    if "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
+            && "$CROWDSEC_SYSTEMCTL" reload crowdsec \
+            && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec; then
+        printf 'rolled-back\n' > "${backup_dir}/status"
+        printf 'CrowdSec rule update failed and was rolled back. Backup: %s\n' "$backup_dir" >&2
+    else
+        printf 'rollback-failed\n' > "${backup_dir}/status"
+        printf 'CrowdSec rule update failed; rollback health verification also failed. Backup: %s\n' \
+            "$backup_dir" >&2
+    fi
+    return "$EX_TEMPFAIL"
+}
+
+crowdsec_allow_add() {
+    local role=uninstalled
+    [[ -r "$CROWDSEC_ROLE_FILE" ]] && role=$(cat "$CROWDSEC_ROLE_FILE")
+    if [[ "$role" = node ]]; then
+        printf 'Allowlists are managed on the CrowdSec controller; run this command there.\n' >&2
+        return "$EX_USAGE"
+    fi
+    local value="$1"
+    python3 - "$value" <<'PY' >/dev/null 2>&1 || {
+import ipaddress, sys
+ipaddress.ip_network(sys.argv[1], strict=False)
+PY
+        printf 'Invalid IP address or CIDR: %s\n' "$value" >&2
+        return "$EX_USAGE"
+    }
+    _crowdsec_run_cscli allowlists inspect lnmp-good-actors >/dev/null 2>&1 \
+        || _crowdsec_run_cscli allowlists create lnmp-good-actors -d 'LNMP operator allowlist' || return 1
+    _crowdsec_run_cscli allowlists add lnmp-good-actors "$value"
+}
+
+crowdsec_status() {
+    local role=uninstalled
+    [[ -r "$CROWDSEC_ROLE_FILE" ]] && role=$(cat "$CROWDSEC_ROLE_FILE")
+    printf 'Role: %s\n' "$role"
+    printf 'Engine: '
+    "$CROWDSEC_BIN" -version 2>/dev/null | head -n 1 || printf 'unavailable\n'
+    printf 'CrowdSec service: '
+    "$CROWDSEC_SYSTEMCTL" is-active crowdsec 2>/dev/null || true
+    printf 'Nginx service: '
+    "$CROWDSEC_SYSTEMCTL" is-active nginx 2>/dev/null || true
+}
+
+crowdsec_inspect() {
+    "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error || return 1
+    "$CROWDSEC_NGINX_BIN" -t || return 1
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_UNAVAILABLE"
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet nginx || return "$EX_UNAVAILABLE"
+    timeout --signal=TERM --kill-after=2s 10s \
+        "$CSCLI_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" lapi status </dev/null
+}
