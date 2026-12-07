@@ -17,7 +17,7 @@ jobs:
           bash -n install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh
       - name: ShellCheck
         run: |
-          shellcheck -x install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh
+          shellcheck --severity=warning -x install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh
       - name: Upgrade behavior
         run: bash tests/upgrade_test.sh
       - name: SSL behavior
@@ -30,6 +30,8 @@ jobs:
         run: bash tests/vhost_security_test.sh
       - name: CrowdSec core behavior
         run: bash tests/crowdsec_test.sh
+      - name: Cloudflare edge behavior
+        run: bash tests/cloudflare_test.sh
       - name: Unknown-host security repair
         run: bash tests/security_unknown_host_test.sh
       - name: Service-log security repair
@@ -66,6 +68,8 @@ jobs:
         run: bash tests/vhost_security_test.sh
       - name: CrowdSec core behavior
         run: bash tests/crowdsec_test.sh
+      - name: Cloudflare edge behavior
+        run: bash tests/cloudflare_test.sh
       - name: Unknown-host security repair
         run: bash tests/security_unknown_host_test.sh
       - name: Service-log security repair

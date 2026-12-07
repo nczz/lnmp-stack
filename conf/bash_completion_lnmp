@@ -10,7 +10,7 @@ _lnmp_completion() {
 
     case "${prev}" in
         lnmp)
-            COMPREPLY=( $(compgen -W "start stop restart reload status upgrade kill vhost ssl db security crowdsec firewall addons reset-password" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "start stop restart reload status upgrade kill vhost ssl db security crowdsec cloudflare firewall addons reset-password" -- "${cur}") )
             ;;
         vhost)
             COMPREPLY=( $(compgen -W "add del list security" -- "${cur}") )
@@ -30,6 +30,25 @@ _lnmp_completion() {
             ;;
         crowdsec)
             COMPREPLY=( $(compgen -W "install status inspect rules allow" -- "${cur}") )
+            ;;
+        cloudflare)
+            COMPREPLY=( $(compgen -W "real-ip aop edge-sync proxy-only" -- "${cur}") )
+            ;;
+        real-ip)
+            [[ "${COMP_WORDS[1]}" = "cloudflare" ]] \
+                && COMPREPLY=( $(compgen -W "update status inspect" -- "${cur}") )
+            ;;
+        aop)
+            [[ "${COMP_WORDS[1]}" = "cloudflare" ]] \
+                && COMPREPLY=( $(compgen -W "enable disable" -- "${cur}") )
+            ;;
+        edge-sync)
+            [[ "${COMP_WORDS[1]}" = "cloudflare" ]] \
+                && COMPREPLY=( $(compgen -W "install status inspect" -- "${cur}") )
+            ;;
+        proxy-only)
+            [[ "${COMP_WORDS[1]}" = "cloudflare" ]] \
+                && COMPREPLY=( $(compgen -W "enable disable inspect" -- "${cur}") )
             ;;
         upgrade)
             COMPREPLY=( $(compgen -W "plan inspect adopt apply cleanup" -- "${cur}") )
@@ -66,6 +85,18 @@ _lnmp_completion() {
                 COMPREPLY=( $(compgen -W "--domains --webroot --keytype --challenge --dns-provider --dns-credentials --dns-sleep --no-vhost-update" -- "${cur}") )
             elif [[ "${COMP_WORDS[1]}" = "crowdsec" ]]; then
                 COMPREPLY=( $(compgen -W "--role --listen --controller-node --lapi-url --machine-credentials --bouncer-key-file" -- "${cur}") )
+            elif [[ "${COMP_WORDS[1]}" = "cloudflare" && "${COMP_WORDS[2]}" = "edge-sync" ]]; then
+                COMPREPLY=( $(compgen -W "--config-file" -- "${cur}") )
+            fi
+            ;;
+        enable)
+            if [[ "${COMP_WORDS[1]}" = "cloudflare" && "${COMP_WORDS[2]}" = "proxy-only" ]]; then
+                COMPREPLY=( $(compgen -W "--listen" -- "${cur}") )
+            fi
+            ;;
+        disable)
+            if [[ "${COMP_WORDS[1]}" = "cloudflare" && "${COMP_WORDS[2]}" = "proxy-only" ]]; then
+                COMPREPLY=( $(compgen -W "--listen" -- "${cur}") )
             fi
             ;;
         --role)

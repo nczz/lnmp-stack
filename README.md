@@ -57,6 +57,7 @@ clear error instead of installing an incompatible binary.
 | acme.sh | 3.1.7 | Verified official tarball |
 | CrowdSec | 1.8.2 | Verified official x86_64 release (optional) |
 | CrowdSec Nginx bouncer | 1.2.6 | Verified Lua remediation component (optional) |
+| CrowdSec Cloudflare Worker bouncer | 0.0.18 | Verified official amd64/arm64 release (optional) |
 
 The complete pinned security baseline was reviewed on **2026-12-03**. Nginx
 1.30.8 fixes CVE-2026-132779. The embedded OpenSSL 3.5.10 official release
@@ -578,6 +579,84 @@ exposing hosted application trees. Engine and bouncer binaries remain immutable
 pins in `versions.conf`.
 The official engine release pin is currently x86_64; other architectures stop
 with exit 69 rather than installing an unreviewed build.
+
+## Cloudflare Edge Integration (Optional)
+
+Cloudflare is not required. Without it, local CrowdSec, per-vhost modes,
+HTTP-01, and direct-origin traffic behave exactly as documented above. Existing
+hosts are unchanged until an operator runs one of these explicit commands.
+
+Trust Cloudflare's current proxy ranges before using an edge bouncer or
+`CF-Connecting-IP`:
+
+```bash
+lnmp --yes cloudflare real-ip update
+lnmp cloudflare real-ip inspect
+```
+
+The updater fetches both official HTTPS CIDR lists without an API token,
+rejects incomplete, private, duplicate, overlapping, or non-canonical ranges,
+then validates and reloads Nginx transactionally. It trusts exactly one
+Cloudflare hop; direct clients cannot supply a trusted `CF-Connecting-IP`.
+When proxy-only mode is active, the same transaction refreshes both live and
+reboot-persistent nftables sets or restores the previous Nginx and firewall
+state. Re-run it periodically to follow Cloudflare range changes.
+
+Authenticated Origin Pulls are opt-in per vhost:
+
+```bash
+lnmp --yes cloudflare aop enable example.com \
+  --ca-file /root/cloudflare-origin-pull-ca.pem
+lnmp --yes cloudflare aop disable example.com
+```
+
+The named vhost must have exactly one HTTPS server. LNMP validates the CA,
+backs up the vhost, and rolls back failed Nginx validation, reload, or
+termination signals. Configure the matching certificate at Cloudflare before
+enabling AOP; otherwise proxied requests fail closed. Other vhosts, including
+direct-only applications, remain unchanged. Proxy-only must be disabled for
+the vhost before its required AOP policy can be removed.
+
+For a dedicated origin IP, proxy-only mode can also reject non-Cloudflare
+connections at nftables before Nginx:
+
+```bash
+lnmp --yes cloudflare proxy-only enable --listen 192.0.2.10:443
+lnmp cloudflare proxy-only inspect
+```
+
+This mode inspects the complete active Nginx configuration, refuses
+service-bearing wildcard/shared `:443` listeners, and requires every vhost on
+the selected exact listener to have a complete managed AOP stanza and installed
+CA. The rejecting default TLS catch-all is permitted. Its dedicated persistent
+nftables table loads after standard firewall services, coexists with
+UFW/iptables rules, and survives reboot. Port 80 is never restricted,
+preserving HTTP-01 renewal. Use a separate origin address for mixed Cloudflare
+and direct HTTPS workloads.
+
+CrowdSec decisions can be synchronized to Cloudflare with the pinned Worker
+bouncer:
+
+```bash
+install -m 600 /dev/null /root/cloudflare-worker-bouncer.yaml
+# Populate lapi_key, lapi_url, account id, zone id, and a least-privilege token.
+lnmp --yes cloudflare edge-sync install \
+  --config-file /root/cloudflare-worker-bouncer.yaml
+lnmp cloudflare edge-sync inspect
+```
+
+The config must be an operator-owned non-symlink private file. Environment
+substitutions and the bouncer's implicit `.local` overlay are rejected, so
+validated credentials come only from that file. Tokens are never accepted in
+arguments or printed. Logging must remain journal-visible at `info`, `debug`,
+or `trace` level through stdout. Installation runs the upstream config/LAPI
+test and waits up to 60 seconds for the current systemd invocation to finish
+Cloudflare deployment. A failed fresh deployment removes its remote Worker
+resources before removing local files; if remote cleanup fails, root-only
+recovery files and backup evidence are retained for explicit cleanup.
+Configure the Cloudflare Worker route to fail open so an edge-sync outage
+cannot make sites unavailable; paid Workers are recommended for predictable
+limits. Local Nginx enforcement remains the authoritative fallback.
 
 ## SSL Certificate Management
 

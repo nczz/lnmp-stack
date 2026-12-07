@@ -86,13 +86,30 @@ assert_line '    default managed;' "${CONF_DIR}/security/vhost_security.conf" 'd
 REPAIR_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/repair.out")
 assert_line 'include security/enforcement.d/*.conf;' \
     "${CONF_DIR}/security/vhost_security.conf" 'enforcement include'
+assert_line 'include security/edge.d/*.conf;' \
+    "${CONF_DIR}/security/vhost_security.conf" 'edge include'
 [[ -d "${CONF_DIR}/security/enforcement.d" ]] || fail 'enforcement directory missing'
+[[ -d "${CONF_DIR}/security/edge.d" ]] || fail 'edge directory missing'
 assert_eq completed "$(cat "${REPAIR_BACKUP}/status")" 'repair backup status'
 assert_eq 1 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" 'repair reload count'
+# Pre-edge layouts remain valid for established per-vhost commands, while the
+# explicit repair adds the optional edge include without rewriting vhosts.
+grep -v 'security/edge\.d' "${CONF_DIR}/security/vhost_security.conf" \
+    > "${TEST_TMP}/legacy-vhost-security.conf"
+mv "${TEST_TMP}/legacy-vhost-security.conf" "${CONF_DIR}/security/vhost_security.conf"
+rm -rf "${CONF_DIR}/security/edge.d"
+vhost_security_is_ready || fail 'pre-edge vhost security layout became unavailable'
+if vhost_security_edge_is_ready; then
+    fail 'pre-edge layout unexpectedly passed Cloudflare edge readiness'
+fi
+_repair_vhost_security_modes > "${TEST_TMP}/repair-edge-upgrade.out"
+assert_line 'include security/edge.d/*.conf;' \
+    "${CONF_DIR}/security/vhost_security.conf" 'upgraded edge include'
+[[ -d "${CONF_DIR}/security/edge.d" ]] || fail 'upgraded edge directory missing'
 
 _repair_vhost_security_modes > "${TEST_TMP}/repair-idempotent.out"
 grep -Fq 'already current' "${TEST_TMP}/repair-idempotent.out" || fail 'idempotent repair status missing'
-assert_eq 1 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" \
+assert_eq 2 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" \
     'idempotent repair reload count'
 
 cat > "${CONF_DIR}/security/vhost_security.conf" <<'EOF'
@@ -101,6 +118,7 @@ cat > "${CONF_DIR}/security/vhost_security.conf" <<'EOF'
 #     include security/vhost_modes.d/*.conf;
 # }
 # include security/enforcement.d/*.conf;
+# include security/edge.d/*.conf;
 EOF
 if vhost_security_is_ready; then
     fail 'commented selector markers passed readiness'
@@ -112,7 +130,9 @@ assert_line '    include security/vhost_modes.d/*.conf;' \
     "${CONF_DIR}/security/vhost_security.conf" 'canonical mode include'
 assert_line 'include security/enforcement.d/*.conf;' \
     "${CONF_DIR}/security/vhost_security.conf" 'canonical enforcement include'
-assert_eq 2 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" \
+assert_line 'include security/edge.d/*.conf;' \
+    "${CONF_DIR}/security/vhost_security.conf" 'active edge include'
+assert_eq 3 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" \
     'canonical map replacement reload count'
 
 cat > "${CONF_DIR}/vhost/site.example.com.conf" <<'EOF'

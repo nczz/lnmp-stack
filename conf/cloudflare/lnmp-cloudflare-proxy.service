@@ -1,0 +1,26 @@
+[Unit]
+Description=LNMP Cloudflare-only origin firewall
+DefaultDependencies=no
+After=systemd-sysctl.service nftables.service ufw.service firewalld.service
+Before=network-pre.target shutdown.target nginx.service
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{NFT}} -f {{RULES}}
+ExecStop=-{{NFT}} delete table inet lnmp_cloudflare_proxy
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadOnlyPaths={{RULES}}
+
+[Install]
+WantedBy=multi-user.target

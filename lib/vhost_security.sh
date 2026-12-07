@@ -42,6 +42,23 @@ vhost_security_is_ready() {
         && grep -Eq '^[[:space:]]*include[[:space:]]+security/enforcement\.d/\*\.conf[[:space:]]*;' "$map_file"
 }
 
+vhost_security_edge_is_ready() {
+    local conf_dir map_file edge_dir
+    vhost_security_is_ready || return 1
+    conf_dir=$(_vhost_security_conf_dir)
+    map_file="${conf_dir}/security/vhost_security.conf"
+    edge_dir="${conf_dir}/security/edge.d"
+    [[ -d "$edge_dir" && ! -L "$edge_dir" ]] \
+        && grep -Eq '^[[:space:]]*include[[:space:]]+security/edge\.d/\*\.conf[[:space:]]*;' "$map_file"
+}
+
+vhost_security_require_edge_ready() {
+    vhost_security_edge_is_ready && return 0
+    printf '%s\n' \
+        'Cloudflare edge includes are not installed. Run: lnmp --yes cloudflare real-ip update' >&2
+    return "$EX_UNAVAILABLE"
+}
+
 vhost_security_require_ready() {
     vhost_security_is_ready && return 0
     printf '%s\n' \
@@ -332,7 +349,7 @@ _vhost_security_restore_repair() {
 }
 
 _repair_vhost_security_modes() {
-    local conf_dir nginx_conf security_dir modes_dir enforcement_dir map_file nginx_temp map_temp path render_rc
+    local conf_dir nginx_conf security_dir modes_dir enforcement_dir edge_dir map_file nginx_temp map_temp path render_rc
     local backup_root backup_dir nginx_backup=ABSENT map_backup=ABSENT changed=0
     local nginx_bin="${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
     local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
@@ -343,6 +360,7 @@ _repair_vhost_security_modes() {
     security_dir="${conf_dir}/security"
     modes_dir=$(_vhost_security_modes_dir)
     enforcement_dir="${security_dir}/enforcement.d"
+    edge_dir="${security_dir}/edge.d"
     map_file="${security_dir}/vhost_security.conf"
     backup_root="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
 
@@ -354,7 +372,7 @@ _repair_vhost_security_modes() {
         printf 'Nginx configuration must be a regular, non-symlink file: %s\n' "$nginx_conf" >&2
         return "$EX_UNAVAILABLE"
     }
-    for path in "$security_dir" "$modes_dir" "$enforcement_dir"; do
+    for path in "$security_dir" "$modes_dir" "$enforcement_dir" "$edge_dir"; do
         [[ ! -L "$path" ]] || {
             printf 'Refusing symlinked Nginx security directory: %s\n' "$path" >&2
             return 1
@@ -392,7 +410,7 @@ _repair_vhost_security_modes() {
         printf 'Cannot locate the Nginx HTTP include section; no files changed.\n' >&2
         return 1
     fi
-    mkdir -p "$security_dir" "$modes_dir" "$enforcement_dir" || {
+    mkdir -p "$security_dir" "$modes_dir" "$enforcement_dir" "$edge_dir" || {
         rm -f -- "$nginx_temp"
         return 1
     }

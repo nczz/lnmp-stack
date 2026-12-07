@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.41 — 2026-12-04
+
+### Optional Cloudflare Edge Protection
+
+- Add transactional official-CIDR reconciliation for trusted visitor IPs,
+  including atomic live and persistent proxy-only refresh, per-vhost
+  Authenticated Origin Pulls, and a persistent dedicated-IP nftables mode that
+  preserves HTTP-01 and mixed direct workloads.
+- Add the pinned CrowdSec Cloudflare Worker bouncer for shared edge decisions;
+  credentials remain private-file-only, environment/local overlays and hidden
+  readiness logging are rejected, initialization readiness is verified, and
+  failed installs clean remote resources or retain root-only recovery evidence.
+- Preserve pre-edge and untouched existing hosts, inspect the complete active
+  Nginx configuration plus effective persisted/live firewall state, reject
+  unsafe shared or hostname listeners and LAPI transport, and roll back
+  Nginx/firewall mutations on failures or termination.
+
 ## v1.7.40 — 2026-12-04
 
 ### Optional Shared CrowdSec Protection

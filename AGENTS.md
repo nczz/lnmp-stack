@@ -59,6 +59,7 @@ lnmp db add --help
 lnmp upgrade --help
 lnmp upgrade inspect
 lnmp upgrade plan
+lnmp cloudflare --help
 ```
 
 Input allowlists are intentionally strict before root-owned files or root SQL
@@ -150,6 +151,55 @@ TXT create/delete permission, authoritative propagation, CAA policy, and CA
 rate limits. Exit `69` means the client/hook/credential is unavailable; exit
 `75` means issuance or renewal can be retried after correcting the environment.
 Never loop blindly.
+
+### Optional Cloudflare origin controls
+
+Cloudflare is never a prerequisite for local CrowdSec, per-vhost policy, SSL,
+or direct-origin service. Existing hosts are unchanged until an operator runs
+an explicit `lnmp cloudflare` command.
+
+Run `lnmp --yes cloudflare real-ip update` before trusting
+`CF-Connecting-IP` or installing edge synchronization. The updater downloads
+Cloudflare's official IPv4 and IPv6 ranges over bounded HTTPS, rejects
+incomplete/private/duplicate/overlapping data, validates the complete Nginx
+configuration, reloads only a healthy service, and restores the prior file on
+failure or termination. If proxy-only is active, live and persistent nftables
+sets are refreshed in the same transaction. It does not require an API token
+and does not restrict direct access by itself.
+
+Authenticated Origin Pulls are per-vhost:
+
+```bash
+lnmp --yes cloudflare aop enable site.example.com \
+  --ca-file /root/cloudflare-origin-pull-ca.pem
+```
+
+Configure the matching edge-side certificate first. AOP changes exactly one
+named HTTPS server and rolls it back on failed validation, reload, or
+termination. It MUST NOT be assumed to protect other vhosts. Disable a
+vhost's proxy-only listener before removing the AOP policy it requires.
+
+`lnmp --yes cloudflare proxy-only enable --listen IP:443` is stronger and must
+be used only on a dedicated exact-address listener. It inspects the complete
+active Nginx configuration, rejects service-bearing wildcard/shared HTTPS
+listeners and any selected vhost without complete managed AOP, installs a
+persistent dedicated nftables table after standard firewall loaders, and
+leaves port 80 untouched for HTTP-01. Mixed Cloudflare/direct HTTPS workloads
+require separate origin addresses.
+
+The CrowdSec Cloudflare Worker bouncer accepts secrets only through
+`--config-file` pointing to an operator-owned, non-symlink private file.
+Environment substitutions and the implicit `.local` overlay are prohibited.
+Tokens MUST NOT appear in arguments, logs, commits, issues, or agent output.
+Logging MUST remain journal-visible at `info`, `debug`, or `trace` through
+stdout. Installation MUST pass the upstream config/LAPI test and observe the
+current systemd invocation complete Cloudflare deployment before recording
+success. Failed fresh deployment MUST remove remote Worker resources before
+local files; failed remote cleanup retains root-only recovery files and backup
+evidence. Use a zone-scoped least-privilege token, set every Worker route to
+**fail open**, and prefer paid Workers for predictable quotas. Local Nginx
+enforcement remains the fallback if Cloudflare or edge synchronization is
+unavailable.
 
 ---
 
@@ -284,6 +334,10 @@ When you cannot prompt, these MUST be passed as arguments or the command exits `
 | `db del <name>` | `<name>` (user is dropped too, no confirmation prompt) |
 | `db import <name> <file>` | `<name>` and an existing `<file>` |
 | `db export <name>` | `<name>` |
+| `cloudflare aop enable <domain> --ca-file <file>` | one managed domain and an absolute CA certificate path |
+| `cloudflare aop disable <domain>` | one domain with managed AOP enabled |
+| `cloudflare edge-sync install --config-file <file>` | an operator-owned private YAML file containing LAPI and Cloudflare credentials |
+| `cloudflare proxy-only enable\|disable --listen <IP>:443` | one explicit non-loopback origin address on port 443 |
 | `upgrade apply <selection>` | `outdated`, `all`, or one or more component names; an empty selection exits `64` |
 
 HTTP-01 remains the default. Optional values fall back safely, but supplied

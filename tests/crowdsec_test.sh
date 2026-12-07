@@ -170,6 +170,7 @@ mkdir -p "${BOUNCER_SOURCE}/lua-mod/lib/plugins/crowdsec" "${BOUNCER_SOURCE}/lua
 printf '%s\n' 'return {}' > "${BOUNCER_SOURCE}/lua-mod/lib/crowdsec.lua"
 printf '%s\n' 'ban' > "${BOUNCER_SOURCE}/lua-mod/templates/ban.html"
 printf '%s\n' 'captcha' > "${BOUNCER_SOURCE}/lua-mod/templates/captcha.html"
+# shellcheck disable=SC2218  # The sourced implementation is intentionally exercised before the local fake.
 _crowdsec_install_bouncer "$BOUNCER_SOURCE" 'https://lapi.example.com:8080' \
     'abcdefghijklmnopqrstuvwxyz123456' 'http://127.0.0.1:7422'
 assert_line 'API_URL=https://lapi.example.com:8080' "$CROWDSEC_BOUNCER_CONFIG" 'bouncer API URL'
@@ -194,6 +195,7 @@ chmod +x "${TEST_TMP}/fake-bin/curl"
 export PATH="${TEST_TMP}/fake-bin:${PATH}"
 export FAKE_CURL_CONFIG="${TEST_TMP}/curl.config"
 export FAKE_CURL_LOG="${TEST_TMP}/curl.log"
+# shellcheck disable=SC2218  # The sourced implementation is intentionally exercised before the local fake.
 _crowdsec_verify_bouncer_key 'https://10.0.0.5:8080' \
     'abcdefghijklmnopqrstuvwxyz123456'
 if grep -Fq 'abcdefghijklmnopqrstuvwxyz123456' "$FAKE_CURL_LOG"; then
