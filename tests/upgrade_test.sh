@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034  # This integration test intentionally configures globals consumed by sourced libraries.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -81,6 +82,10 @@ EOF
 chmod +x "${TEST_TMP}/composer-probe-bin/"{timeout,php,composer}
 export COMPOSER_PROBE_ARGS_FILE="${TEST_TMP}/composer-probe-args"
 probe_path="${TEST_TMP}/composer-probe-bin:${PATH}"
+timeout() {
+    "${TEST_TMP}/composer-probe-bin/timeout" "$@"
+}
+unset FAKE_TIMEOUT_RC
 assert_eq 2.11.2 \
     "$(COMPOSER_PHP_BIN="${TEST_TMP}/composer-probe-bin/php" \
         COMPOSER_BIN="${TEST_TMP}/composer-probe-bin/composer" \
@@ -89,28 +94,117 @@ assert_eq 2.11.2 \
 assert_eq "${TEST_TMP}/composer-probe-bin/composer --version --no-ansi --no-interaction" \
     "$(cat "$COMPOSER_PROBE_ARGS_FILE")" 'Composer probe arguments'
 set +e
-FAKE_TIMEOUT_RC=124 \
-    COMPOSER_PHP_BIN="${TEST_TMP}/composer-probe-bin/php" \
+export FAKE_TIMEOUT_RC=124
+COMPOSER_PHP_BIN="${TEST_TMP}/composer-probe-bin/php" \
     COMPOSER_BIN="${TEST_TMP}/composer-probe-bin/composer" \
     PATH="$probe_path" composer_version \
     >/dev/null 2>"${TEST_TMP}/composer-timeout-error"
 rc=$?
+unset FAKE_TIMEOUT_RC
 set -e
 assert_eq 124 "$rc" 'Composer timeout exit code'
 [[ "$(cat "${TEST_TMP}/composer-timeout-error")" = *'timed out after 10 seconds'* ]] \
     || fail 'Composer timeout must provide an actionable diagnostic'
 unset COMPOSER_PROBE_ARGS_FILE
+unset -f timeout
+SNAPSHOT_ROOT="${TEST_TMP}/private-snapshot"
+mkdir -p "$SNAPSHOT_ROOT"
+printf 'private credential\n' > "${SNAPSHOT_ROOT}/source"
+chmod 0600 "${SNAPSHOT_ROOT}/source"
+snapshot_private_file credential "${SNAPSHOT_ROOT}/source" "${SNAPSHOT_ROOT}/snapshot"
+assert_eq 'private credential' "$(<"${SNAPSHOT_ROOT}/snapshot")" \
+    'private snapshot content'
+snapshot_mode=$(stat -c '%a' "${SNAPSHOT_ROOT}/snapshot" 2>/dev/null \
+    || stat -f '%Lp' "${SNAPSHOT_ROOT}/snapshot")
+assert_eq 600 "$snapshot_mode" 'private snapshot mode'
+assert_snapshot_rejected() {
+    local source="$1" destination="$2" label="$3" rc
+    set +e
+    snapshot_private_file credential "$source" "$destination" \
+        2>"${SNAPSHOT_ROOT}/snapshot-error"
+    rc=$?
+    set -e
+    assert_eq "$EX_USAGE" "$rc" "${label} return code"
+    assert_eq "Cannot create protected credential snapshot: ${destination}" \
+        "$(<"${SNAPSHOT_ROOT}/snapshot-error")" "${label} diagnostic"
+}
+
+ln -s "${SNAPSHOT_ROOT}/source" "${SNAPSHOT_ROOT}/source-link"
+assert_snapshot_rejected "${SNAPSHOT_ROOT}/source-link" \
+    "${SNAPSHOT_ROOT}/symlink-snapshot" 'symlink source rejection'
+chmod 0640 "${SNAPSHOT_ROOT}/source"
+assert_snapshot_rejected "${SNAPSHOT_ROOT}/source" \
+    "${SNAPSHOT_ROOT}/permissive-snapshot" 'permissive source rejection'
+chmod 0600 "${SNAPSHOT_ROOT}/source"
+printf 'preserve destination\n' > "${SNAPSHOT_ROOT}/existing"
+assert_snapshot_rejected "${SNAPSHOT_ROOT}/source" \
+    "${SNAPSHOT_ROOT}/existing" 'exclusive destination rejection'
+assert_eq 'preserve destination' "$(<"${SNAPSHOT_ROOT}/existing")" \
+    'exclusive snapshot destination preservation'
+
+printf 'public certificate\n' > "${SNAPSHOT_ROOT}/owned-source"
+chmod 0644 "${SNAPSHOT_ROOT}/owned-source"
+snapshot_owned_file certificate "${SNAPSHOT_ROOT}/owned-source" \
+    "${SNAPSHOT_ROOT}/owned-snapshot"
+assert_eq 'public certificate' "$(<"${SNAPSHOT_ROOT}/owned-snapshot")" \
+    'owned snapshot content'
+snapshot_mode=$(stat -c '%a' "${SNAPSHOT_ROOT}/owned-snapshot" 2>/dev/null \
+    || stat -f '%Lp' "${SNAPSHOT_ROOT}/owned-snapshot")
+assert_eq 600 "$snapshot_mode" 'owned snapshot mode'
+assert_owned_snapshot_rejected() {
+    local source="$1" destination="$2" label="$3" rc
+    set +e
+    snapshot_owned_file certificate "$source" "$destination" \
+        2>"${SNAPSHOT_ROOT}/owned-snapshot-error"
+    rc=$?
+    set -e
+    assert_eq "$EX_USAGE" "$rc" "${label} return code"
+    assert_eq "Cannot create protected certificate snapshot: ${destination}" \
+        "$(<"${SNAPSHOT_ROOT}/owned-snapshot-error")" "${label} diagnostic"
+}
+
+ln -s "${SNAPSHOT_ROOT}/owned-source" "${SNAPSHOT_ROOT}/owned-source-link"
+assert_owned_snapshot_rejected "${SNAPSHOT_ROOT}/owned-source-link" \
+    "${SNAPSHOT_ROOT}/owned-symlink-snapshot" 'owned symlink source rejection'
+chmod 0620 "${SNAPSHOT_ROOT}/owned-source"
+assert_owned_snapshot_rejected "${SNAPSHOT_ROOT}/owned-source" \
+    "${SNAPSHOT_ROOT}/group-writable-snapshot" 'group-writable source rejection'
+chmod 0602 "${SNAPSHOT_ROOT}/owned-source"
+assert_owned_snapshot_rejected "${SNAPSHOT_ROOT}/owned-source" \
+    "${SNAPSHOT_ROOT}/other-writable-snapshot" 'other-writable source rejection'
+chmod 0644 "${SNAPSHOT_ROOT}/owned-source"
+printf 'preserve owned destination\n' > "${SNAPSHOT_ROOT}/owned-existing"
+assert_owned_snapshot_rejected "${SNAPSHOT_ROOT}/owned-source" \
+    "${SNAPSHOT_ROOT}/owned-existing" 'exclusive owned destination rejection'
+assert_eq 'preserve owned destination' "$(<"${SNAPSHOT_ROOT}/owned-existing")" \
+    'exclusive owned snapshot destination preservation'
+if [[ "$(id -u)" -eq 0 ]]; then
+    printf 'foreign owned certificate\n' > "${SNAPSHOT_ROOT}/foreign-owned-source"
+    chmod 0644 "${SNAPSHOT_ROOT}/foreign-owned-source"
+    chown 65534:65534 "${SNAPSHOT_ROOT}/foreign-owned-source"
+    assert_owned_snapshot_rejected "${SNAPSHOT_ROOT}/foreign-owned-source" \
+        "${SNAPSHOT_ROOT}/foreign-owned-snapshot" 'foreign-owned source rejection'
+fi
+
 DOWNLOAD_ROOT="${TEST_TMP}/download-retry"
-mkdir -p "$DOWNLOAD_ROOT"
+mkdir -p "${DOWNLOAD_ROOT}/operator-checkout"
+chmod 0777 "${DOWNLOAD_ROOT}/operator-checkout"
+mkdir -p "${DOWNLOAD_ROOT}/src"
+chmod 0755 "${DOWNLOAD_ROOT}/src"
 printf '0\n' > "${DOWNLOAD_ROOT}/attempts"
 : > "${DOWNLOAD_ROOT}/delays"
+: > "${DOWNLOAD_ROOT}/continuations"
 : > "${DOWNLOAD_ROOT}/headers"
-: > "${DOWNLOAD_ROOT}/resumed"
+: > "${DOWNLOAD_ROOT}/outputs"
+printf 'legacy target\n' > "${DOWNLOAD_ROOT}/legacy-target"
+ln -s "${DOWNLOAD_ROOT}/legacy-target" \
+    "${DOWNLOAD_ROOT}/src/retry-artifact.tgz.part"
 (
-    cur_dir="$DOWNLOAD_ROOT"
+    cur_dir="${DOWNLOAD_ROOT}/operator-checkout"
+    LNMP_SOURCE_CACHE_ROOT="${DOWNLOAD_ROOT}/src"
     LOG_FILE="${DOWNLOAD_ROOT}/download.log"
     wget() {
-        local output='' count continue=n
+        local output='' count continued=0
         while [[ $# -gt 0 ]]; do
             case "$1" in
                 -O)
@@ -118,7 +212,7 @@ printf '0\n' > "${DOWNLOAD_ROOT}/attempts"
                     shift 2
                     ;;
                 --continue)
-                    continue=y
+                    continued=1
                     shift
                     ;;
                 --header=*)
@@ -129,16 +223,20 @@ printf '0\n' > "${DOWNLOAD_ROOT}/attempts"
                 *) shift ;;
             esac
         done
-        [[ "$continue" = y ]] || return 2
+        (( continued == 1 )) || return 96
+        printf '%s\n' "$continued" >> "${DOWNLOAD_ROOT}/continuations"
+        printf '%s\n' "$output" >> "${DOWNLOAD_ROOT}/outputs"
         count=$(<"${DOWNLOAD_ROOT}/attempts")
-        [[ ! -s "$output" ]] || printf 'resumed\n' >> "${DOWNLOAD_ROOT}/resumed"
         ((count += 1))
         printf '%s\n' "$count" > "${DOWNLOAD_ROOT}/attempts"
-        if (( count < 3 )); then
-            printf 'partial-%s\n' "$count" >> "$output"
+        if (( count == 1 )); then
+            [[ ! -e "${DOWNLOAD_ROOT}/src/retry-artifact.tgz" ]] || return 94
+            printf 'veri' > "$output"
             return 1
         fi
-        printf 'verified\n' > "$output"
+        [[ "$(<"$output")" = veri ]] || return 95
+        [[ ! -e "${DOWNLOAD_ROOT}/src/retry-artifact.tgz" ]] || return 94
+        printf 'fied\n' >> "$output"
     }
     sleep() { printf '%s\n' "$1" >> "${DOWNLOAD_ROOT}/delays"; }
     verify_sha256() { [[ -f "$1" && "$(<"$1")" = verified ]]; }
@@ -146,14 +244,122 @@ printf '0\n' > "${DOWNLOAD_ROOT}/attempts"
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
         application/vnd.github.patch >/dev/null
 )
-assert_eq 3 "$(<"${DOWNLOAD_ROOT}/attempts")" 'bounded download retries'
-assert_eq $'5\n20' "$(<"${DOWNLOAD_ROOT}/delays")" 'download retry backoff'
+assert_eq 2 "$(<"${DOWNLOAD_ROOT}/attempts")" 'bounded resumed download retries'
+assert_eq '5' "$(<"${DOWNLOAD_ROOT}/delays")" 'download retry backoff'
+assert_eq $'1\n1' "$(<"${DOWNLOAD_ROOT}/continuations")" \
+    'every download attempt enables continuation'
 assert_eq verified "$(<"${DOWNLOAD_ROOT}/src/retry-artifact.tgz")" \
     'verified retry artifact activation'
-assert_eq $'resumed\nresumed' "$(<"${DOWNLOAD_ROOT}/resumed")" \
-    'interrupted downloads resume their partial artifact'
+assert_eq 'legacy target' "$(<"${DOWNLOAD_ROOT}/legacy-target")" \
+    'legacy partial symlink target preservation'
+[[ -L "${DOWNLOAD_ROOT}/src/retry-artifact.tgz.part" ]] \
+    || fail 'legacy predictable partial must remain untouched'
+assert_eq 1 "$(sort -u "${DOWNLOAD_ROOT}/outputs" | wc -l | tr -d ' ')" \
+    'all retries reuse one unpredictable partial'
+partial_path=$(<"${DOWNLOAD_ROOT}/outputs")
+[[ "$partial_path" != "${DOWNLOAD_ROOT}/src/retry-artifact.tgz.part" ]] \
+    || fail 'download must not use a predictable partial path'
+if find "${DOWNLOAD_ROOT}/src" -type f -name '*.part.*' | grep -q .; then
+    fail 'download temporary files must be cleaned after success and failure'
+fi
 assert_eq 'Accept: application/vnd.github.patch' \
     "$(<"${DOWNLOAD_ROOT}/headers")" 'download Accept media type'
+
+CHECKSUM_ROOT="${TEST_TMP}/download-checksum-reset"
+mkdir -p "${CHECKSUM_ROOT}/src"
+printf '0\n' > "${CHECKSUM_ROOT}/attempts"
+(
+    LNMP_SOURCE_CACHE_ROOT="${CHECKSUM_ROOT}/src"
+    LOG_FILE="${CHECKSUM_ROOT}/download.log"
+    wget() {
+        local output='' count
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                -O) output="$2"; shift 2 ;;
+                *) shift ;;
+            esac
+        done
+        count=$(<"${CHECKSUM_ROOT}/attempts")
+        ((count += 1))
+        printf '%s\n' "$count" > "${CHECKSUM_ROOT}/attempts"
+        if (( count == 1 )); then
+            printf 'complete-but-wrong\n' > "$output"
+        else
+            [[ ! -s "$output" ]] || return 97
+            printf 'corrected\n' > "$output"
+        fi
+    }
+    sleep() { :; }
+    verify_sha256() { [[ "$(<"$1")" = corrected ]]; }
+    download_src Reset https://example.invalid/checksum-reset.tgz \
+        aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+        >/dev/null
+)
+assert_eq 2 "$(<"${CHECKSUM_ROOT}/attempts")" \
+    'checksum mismatch must restart the same unpredictable partial'
+assert_eq corrected "$(<"${CHECKSUM_ROOT}/src/checksum-reset.tgz")" \
+    'checksum-reset download activation'
+
+for unsafe_kind in \
+    symlink-parent writable-parent symlink-cache writable-cache \
+    symlink-destination writable-destination
+do
+    unsafe_root="${TEST_TMP}/${unsafe_kind}"
+    mkdir -p "$unsafe_root"
+    unsafe_cache_root="${unsafe_root}/src"
+    case "$unsafe_kind" in
+        symlink-parent)
+            mkdir "${unsafe_root}/actual-parent"
+            mkdir "${unsafe_root}/actual-parent/src"
+            ln -s "${unsafe_root}/actual-parent" "${unsafe_root}/parent"
+            unsafe_cache_root="${unsafe_root}/parent/src"
+            ;;
+        writable-parent)
+            mkdir "${unsafe_root}/parent"
+            mkdir "${unsafe_root}/parent/src"
+            chmod 0777 "${unsafe_root}/parent"
+            unsafe_cache_root="${unsafe_root}/parent/src"
+            ;;
+        symlink-cache)
+            mkdir "${unsafe_root}/actual-src"
+            ln -s "${unsafe_root}/actual-src" "${unsafe_root}/src"
+            ;;
+        writable-cache)
+            mkdir "${unsafe_root}/src"
+            chmod 0777 "${unsafe_root}/src"
+            ;;
+        symlink-destination)
+            mkdir "${unsafe_root}/src"
+            printf 'do not clobber\n' > "${unsafe_root}/target"
+            ln -s "${unsafe_root}/target" "${unsafe_root}/src/artifact.tgz"
+            ;;
+        writable-destination)
+            mkdir "${unsafe_root}/src"
+            printf 'untrusted cache\n' > "${unsafe_root}/src/artifact.tgz"
+            chmod 0666 "${unsafe_root}/src/artifact.tgz"
+            ;;
+    esac
+    : > "${unsafe_root}/wget-called"
+    if (
+        LNMP_SOURCE_CACHE_ROOT="$unsafe_cache_root"
+        LOG_FILE="${unsafe_root}/download.log"
+        wget() {
+            printf 'called\n' > "${unsafe_root}/wget-called"
+            return 1
+        }
+        sleep() { :; }
+        download_src Unsafe https://example.invalid/artifact.tgz \
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    ) >/dev/null 2>&1; then
+        fail "${unsafe_kind} must be rejected"
+    fi
+    [[ ! -s "${unsafe_root}/wget-called" ]] \
+        || fail "${unsafe_kind} must be rejected before download"
+    if [[ "$unsafe_kind" = symlink-destination ]]; then
+        assert_eq 'do not clobber' "$(<"${unsafe_root}/target")" \
+            'unsafe cached destination target preservation'
+    fi
+done
 
 PHP_CONFIG_DEST_DIR="${TEST_TMP}/rendered-php"
 PHP_CONFIG_PHP_BIN="${TEST_TMP}/missing-php"
@@ -896,7 +1102,9 @@ upgrade_apply outdated >/dev/null
 assert_eq '' "${APPLIED[*]}" 'outdated does not implicitly approve REVIEW'
 unset LNMP_UPGRADE_BUILD_MEMORY_MB
 
+complete() { :; }
 source "${REPO_DIR}/conf/bash_completion_lnmp"
+unset -f complete
 COMP_WORDS=(lnmp upgrade '')
 COMP_CWORD=2
 _lnmp_completion

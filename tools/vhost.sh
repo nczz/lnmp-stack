@@ -10,6 +10,8 @@ NGINX_BIN="${NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 WEB_OWNER="${WEB_OWNER:-www:www}"
 VHOST_SECURITY_DIR="${VHOST_SECURITY_DIR:-/usr/local/nginx/conf/security/vhost_modes.d}"
+LNMP_BACKUP_ROOT="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
+CLOUDFLARE_AOP_DIR="${CLOUDFLARE_AOP_DIR:-/etc/lnmp/cloudflare/aop}"
 
 # Load shared config + helpers (is_interactive, die_code, EX_* codes).
 _LNMP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -79,6 +81,149 @@ _validate_rewrite() {
     [[ -f "${REWRITE_DIR}/${rewrite}.conf" ]] \
         || die_code "$EX_USAGE" "Rewrite rule not found: ${rewrite}"
 }
+_vhost_transaction_dir() {
+    local action="$1" domain="$2" backup_dir
+    install -d -m 0700 "$LNMP_BACKUP_ROOT" || return 1
+    backup_dir=$(mktemp -d \
+        "${LNMP_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-vhost-${action}-${domain}-XXXXXX") \
+        || return 1
+    chmod 0700 "$backup_dir"
+    printf 'pending\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf '%s' "$backup_dir"
+}
+
+_vhost_restore_add() {
+    local conf_temp="$1" conf_file="$2" mode_temp="$3" mode_file="$4"
+    local backup_dir="$5" failed=0
+    # A source disappearing is the durable indication that its mv completed.
+    # This remains correct when a signal arrives between mv and the next shell
+    # statement.
+    if [[ ! -e "$conf_temp" && ! -L "$conf_temp" ]]; then
+        rm -f -- "$conf_file" || failed=1
+    fi
+    if [[ -n "$mode_temp" && ! -e "$mode_temp" && ! -L "$mode_temp" ]]; then
+        rm -f -- "$mode_file" || failed=1
+    fi
+    rm -f -- "$conf_temp" "$mode_temp"
+    if (( failed == 0 )) \
+            && "$NGINX_BIN" -t >/dev/null 2>&1 \
+            && "$SYSTEMCTL_BIN" reload nginx \
+            && "$SYSTEMCTL_BIN" is-active --quiet nginx; then
+        printf 'rolled-back\n' > "${backup_dir}/status"
+        printf 'Vhost activation rolled back. Backup: %s\n' "$backup_dir" >&2
+        return 0
+    fi
+    printf 'rollback-failed\n' > "${backup_dir}/status"
+    printf 'Vhost activation rollback failed. Backup: %s\n' "$backup_dir" >&2
+    return 1
+}
+
+_vhost_activate_add() (
+    local conf_temp="$1" conf_file="$2" mode_temp="$3" mode_file="$4" domain="$5"
+    local backup_dir transaction_started=0 committed=0
+    backup_dir=$(_vhost_transaction_dir add "$domain") || return "$EX_UNAVAILABLE"
+
+    # shellcheck disable=SC2329  # Invoked indirectly by EXIT.
+    _vhost_add_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        if (( transaction_started != 0 && committed == 0 )); then
+            _vhost_restore_add "$conf_temp" "$conf_file" "$mode_temp" "$mode_file" \
+                "$backup_dir" || exit_code=$EX_TEMPFAIL
+        else
+            rm -f -- "$conf_temp" "$mode_temp"
+        fi
+        exit "$exit_code"
+    }
+    trap _vhost_add_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    transaction_started=1
+    mv -- "$conf_temp" "$conf_file" || return "$EX_UNAVAILABLE"
+    if [[ -n "$mode_temp" ]]; then
+        mv -- "$mode_temp" "$mode_file" || return "$EX_UNAVAILABLE"
+    fi
+    "$NGINX_BIN" -t >/dev/null 2>&1 \
+        && "$SYSTEMCTL_BIN" reload nginx \
+        && "$SYSTEMCTL_BIN" is-active --quiet nginx \
+        || return "$EX_TEMPFAIL"
+    printf 'completed\n' > "${backup_dir}/status" || return "$EX_UNAVAILABLE"
+    committed=1
+)
+
+_vhost_restore_delete() {
+    local conf_file="$1" conf_saved="$2" mode_file="$3" mode_saved="$4"
+    local backup_dir="$5" failed=0
+    if [[ -f "$conf_saved" && ! -L "$conf_saved" ]]; then
+        mv -- "$conf_saved" "$conf_file" || failed=1
+    elif [[ ! -f "$conf_file" || -L "$conf_file" ]]; then
+        failed=1
+    fi
+    if [[ -n "$mode_saved" ]]; then
+        if [[ -f "$mode_saved" && ! -L "$mode_saved" ]]; then
+            mv -- "$mode_saved" "$mode_file" || failed=1
+        elif [[ ! -f "$mode_file" || -L "$mode_file" ]]; then
+            failed=1
+        fi
+    fi
+    if (( failed == 0 )) \
+            && "$NGINX_BIN" -t >/dev/null 2>&1 \
+            && "$SYSTEMCTL_BIN" reload nginx \
+            && "$SYSTEMCTL_BIN" is-active --quiet nginx; then
+        printf 'rolled-back\n' > "${backup_dir}/status"
+        printf 'Vhost removal rolled back. Backup: %s\n' "$backup_dir" >&2
+        return 0
+    fi
+    printf 'rollback-failed\n' > "${backup_dir}/status"
+    printf 'Vhost removal rollback failed. Backup: %s\n' "$backup_dir" >&2
+    return 1
+}
+
+_vhost_stage_delete() (
+    local conf_file="$1" mode_file="$2" domain="$3"
+    local conf_saved="${conf_file}.lnmp-delete.$$" mode_saved=""
+    local backup_dir transaction_started=0 committed=0
+    backup_dir=$(_vhost_transaction_dir delete "$domain") || return "$EX_UNAVAILABLE"
+    if [[ -f "$mode_file" ]]; then
+        mode_saved="${mode_file}.lnmp-delete.$$"
+    fi
+    [[ ! -e "$conf_saved" && ! -L "$conf_saved" ]] || return "$EX_UNAVAILABLE"
+    [[ -z "$mode_saved" || ( ! -e "$mode_saved" && ! -L "$mode_saved" ) ]] \
+        || return "$EX_UNAVAILABLE"
+
+    # shellcheck disable=SC2329  # Invoked indirectly by EXIT.
+    _vhost_delete_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        if (( transaction_started != 0 && committed == 0 )); then
+            _vhost_restore_delete "$conf_file" "$conf_saved" "$mode_file" \
+                "$mode_saved" "$backup_dir" || exit_code=$EX_TEMPFAIL
+        elif (( committed != 0 )); then
+            rm -f -- "$conf_saved" "$mode_saved"
+        fi
+        exit "$exit_code"
+    }
+    trap _vhost_delete_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    transaction_started=1
+    mv -- "$conf_file" "$conf_saved" || return "$EX_UNAVAILABLE"
+    if [[ -n "$mode_saved" ]]; then
+        mv -- "$mode_file" "$mode_saved" || return "$EX_UNAVAILABLE"
+    fi
+    "$NGINX_BIN" -t >/dev/null 2>&1 \
+        && "$SYSTEMCTL_BIN" reload nginx \
+        && "$SYSTEMCTL_BIN" is-active --quiet nginx \
+        || return "$EX_TEMPFAIL"
+    printf 'completed\n' > "${backup_dir}/status" || return "$EX_UNAVAILABLE"
+    committed=1
+)
+
 
 
 vhost_add() {
@@ -236,21 +381,12 @@ server {
 }
 EOF
     chmod 0644 "$conf_temp"
-    if ! mv -- "$conf_temp" "$conf_file"; then
-        rm -f -- "$conf_temp" "$mode_temp"
-        die "Cannot activate staged vhost configuration."
-    fi
-    if [[ -n "$mode_temp" ]] && ! mv -- "$mode_temp" "$mode_file"; then
-        rm -f -- "$conf_file" "$mode_temp"
-        die "Cannot activate staged vhost security mode; vhost configuration was removed."
-    fi
-
-    # Reload Nginx so the new vhost is active (required before SSL verification).
-    if ! "$NGINX_BIN" -t || ! "$SYSTEMCTL_BIN" reload nginx; then
-        rm -f -- "$conf_file"
-        [[ -z "$mode_file" ]] || rm -f -- "$mode_file"
-        "$NGINX_BIN" -t >/dev/null 2>&1 && "$SYSTEMCTL_BIN" reload nginx >/dev/null 2>&1 || true
-        die "Nginx rejected the new vhost; staged configuration was removed."
+    local activation_rc=0
+    _vhost_activate_add "$conf_temp" "$conf_file" "$mode_temp" "$mode_file" "$domain" \
+        || activation_rc=$?
+    if (( activation_rc != 0 )); then
+        die_code "$activation_rc" \
+            "Nginx rejected or interrupted the new vhost; configuration was rolled back."
     fi
 
     # Reload the HTTP vhost first. HTTP-01 serves its challenge there; DNS-01
@@ -284,30 +420,28 @@ vhost_del() {
     validate_domain "$domain"
 
     local conf_file="${VHOST_DIR}/${domain}.conf"
-    local mode_file
+    local mode_file aop_ca
     mode_file=$(vhost_security_mode_path "$domain")
+    aop_ca="${CLOUDFLARE_AOP_DIR}/${domain}.ca.pem"
+    if [[ -e "$aop_ca" || -L "$aop_ca" ]]; then
+        die_code "$EX_USAGE" \
+            "Managed Cloudflare AOP state exists for ${domain}; disable proxy-only, then disable AOP. If the vhost marker is already absent, run cloudflare aop cleanup ${domain}."
+    fi
     if [[ -f "$conf_file" && ! -L "$conf_file" ]]; then
-        local conf_saved="${conf_file}.lnmp-delete.$$" mode_saved=""
+        if grep -Fq 'LNMP CLOUDFLARE AOP' "$conf_file"; then
+            die_code "$EX_USAGE" \
+                "Managed Cloudflare AOP state exists for ${domain}; disable proxy-only, then disable AOP before deleting the vhost."
+        fi
         [[ ! -e "$mode_file" || ( -f "$mode_file" && ! -L "$mode_file" ) ]] \
             || die "Security mode target is not a regular file: ${mode_file}"
-        mv -- "$conf_file" "$conf_saved"
-        if [[ -f "$mode_file" ]]; then
-            mode_saved="${mode_file}.lnmp-delete.$$"
-            if ! mv -- "$mode_file" "$mode_saved"; then
-                mv -- "$conf_saved" "$conf_file"
-                die "Cannot stage vhost security mode removal; vhost configuration was restored."
-            fi
+        local delete_rc=0
+        _vhost_stage_delete "$conf_file" "$mode_file" "$domain" || delete_rc=$?
+        if (( delete_rc != 0 )); then
+            die_code "$delete_rc" \
+                "Nginx rejected or interrupted vhost removal; configuration was rolled back."
         fi
-        if "$NGINX_BIN" -t && "$SYSTEMCTL_BIN" reload nginx; then
-            rm -f -- "$conf_saved"
-            [[ -z "$mode_saved" ]] || rm -f -- "$mode_saved"
-            echo "Vhost ${domain} removed. (Webroot preserved at ${WEBROOT_BASE}/${domain})"
-            return 0
-        fi
-        mv -- "$conf_saved" "$conf_file"
-        [[ -z "$mode_saved" ]] || mv -- "$mode_saved" "$mode_file"
-        "$NGINX_BIN" -t >/dev/null 2>&1 && "$SYSTEMCTL_BIN" reload nginx >/dev/null 2>&1 || true
-        die "Nginx rejected vhost removal; configuration was restored."
+        echo "Vhost ${domain} removed. (Webroot preserved at ${WEBROOT_BASE}/${domain})"
+        return 0
     elif [[ -e "$conf_file" || -L "$conf_file" ]]; then
         die "Vhost configuration is not a regular file: ${conf_file}"
     else

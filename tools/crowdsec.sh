@@ -78,16 +78,12 @@ crowdsec_install_command() {
         crowdsec_validate_url "$lapi_url" || exit $?
         [[ -n "$machine_credentials" && -n "$bouncer_key_file" ]] \
             || die_code "$EX_USAGE" 'Node role requires both credential files.'
-        validate_private_file "CrowdSec machine credentials" "$machine_credentials"
-        validate_private_file "CrowdSec bouncer key file" "$bouncer_key_file"
         (( ${#controller_nodes[@]} == 0 )) \
             || die_code "$EX_USAGE" '--controller-node is valid only for controller role.'
     else
         [[ -z "$lapi_url$machine_credentials" ]] \
             || die_code "$EX_USAGE" '--lapi-url and --machine-credentials are node-only.'
         crowdsec_validate_role_listen "$role" "$listen" || exit $?
-        [[ -z "$bouncer_key_file" ]] \
-            || validate_private_file "CrowdSec bouncer key file" "$bouncer_key_file"
         if [[ "$role" = controller ]]; then
             (( ${#controller_nodes[@]} > 0 )) \
                 || die_code "$EX_USAGE" 'Controller role requires --controller-node.'
@@ -97,12 +93,7 @@ crowdsec_install_command() {
     fi
 
     check_root
-    _crowdsec_install_preflight "$role" "$machine_credentials" "$bouncer_key_file" "$lapi_url" \
-        || exit $?
-    if [[ "$role" = controller ]]; then
-        _crowdsec_controller_firewall_preflight "$listen" "${controller_nodes[@]}" || exit $?
-    fi
-    _repair_vhost_security_modes
+    vhost_security_require_ready || exit $?
     crowdsec_install "$role" "$listen" "$lapi_url" "$machine_credentials" "$bouncer_key_file" \
         "${controller_nodes[@]}"
 }

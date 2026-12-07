@@ -55,7 +55,7 @@ jobs:
       - name: Install test runtime
         run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash coreutils grep sed gawk util-linux openssl logrotate
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash coreutils grep sed gawk util-linux openssl logrotate python3
       - name: Upgrade behavior
         run: bash tests/upgrade_test.sh
       - name: SSL behavior

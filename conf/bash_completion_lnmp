@@ -40,11 +40,11 @@ _lnmp_completion() {
             ;;
         aop)
             [[ "${COMP_WORDS[1]}" = "cloudflare" ]] \
-                && COMPREPLY=( $(compgen -W "enable disable" -- "${cur}") )
+                && COMPREPLY=( $(compgen -W "enable disable cleanup" -- "${cur}") )
             ;;
         edge-sync)
             [[ "${COMP_WORDS[1]}" = "cloudflare" ]] \
-                && COMPREPLY=( $(compgen -W "install status inspect" -- "${cur}") )
+                && COMPREPLY=( $(compgen -W "cleanup" -- "${cur}") )
             ;;
         proxy-only)
             [[ "${COMP_WORDS[1]}" = "cloudflare" ]] \
@@ -85,8 +85,6 @@ _lnmp_completion() {
                 COMPREPLY=( $(compgen -W "--domains --webroot --keytype --challenge --dns-provider --dns-credentials --dns-sleep --no-vhost-update" -- "${cur}") )
             elif [[ "${COMP_WORDS[1]}" = "crowdsec" ]]; then
                 COMPREPLY=( $(compgen -W "--role --listen --controller-node --lapi-url --machine-credentials --bouncer-key-file" -- "${cur}") )
-            elif [[ "${COMP_WORDS[1]}" = "cloudflare" && "${COMP_WORDS[2]}" = "edge-sync" ]]; then
-                COMPREPLY=( $(compgen -W "--config-file" -- "${cur}") )
             fi
             ;;
         enable)

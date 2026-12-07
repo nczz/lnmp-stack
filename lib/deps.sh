@@ -179,7 +179,7 @@ check_dns() {
 create_dirs() {
     mkdir -p /home/wwwroot/default
     mkdir -p /home/wwwlogs
-    mkdir -p "${cur_dir:?lib/common.sh must be sourced before lib/deps.sh}/src"
+    _ensure_download_cache_directory "$LNMP_SOURCE_CACHE_ROOT"
 }
 
 install_docker() {
@@ -192,7 +192,7 @@ install_docker() {
 
     log_info "Installing Docker with pinned installer ${DOCKER_INSTALL_COMMIT}..."
     download_src "Docker installer" "$DOCKER_INSTALL_URL" "$DOCKER_INSTALL_SHA256"
-    sh "${cur_dir}/src/$(basename "$DOCKER_INSTALL_URL")" 2>&1 | tee -a "$LOG_FILE"
+    sh "${LNMP_SOURCE_CACHE_ROOT}/$(basename "$DOCKER_INSTALL_URL")" 2>&1 | tee -a "$LOG_FILE"
     [[ ${PIPESTATUS[0]} -eq 0 ]] || die "Docker installer failed"
     systemctl enable docker
     systemctl start docker
@@ -220,7 +220,7 @@ install_wp_cli() {
 
     log_info "Installing WP-CLI ${WP_CLI_VER}..."
     download_src "WP-CLI" "$WP_CLI_URL" "$WP_CLI_SHA256"
-    install -m 0755 "${cur_dir}/src/$(basename "$WP_CLI_URL")" /usr/local/bin/wp
+    install -m 0755 "${LNMP_SOURCE_CACHE_ROOT}/$(basename "$WP_CLI_URL")" /usr/local/bin/wp
 
     local installed
     installed=$(timeout 15 /usr/local/php/bin/php /usr/local/bin/wp cli version --allow-root 2>/dev/null | awk '{print $2}')

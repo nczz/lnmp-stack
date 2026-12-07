@@ -395,8 +395,10 @@ a root-only log under `/var/log/lnmp/`. Core rollback copies are stored under
 `/var/backups/lnmp/`, carry an explicit completion or rollback status, and
 rollback service health is checked and reported. A process lock serializes
 adoption, deployment, and cleanup mutations. Interrupted source downloads
-resume within bounded retries and are accepted only after the pinned SHA-256
-matches. Verified downloads and extracted build trees under `src/` are
+resume within bounded retries in the dedicated root-owned
+`/var/cache/lnmp/src` tree and are accepted only after the pinned SHA-256
+matches. A completed response with a bad digest is discarded before retry.
+Verified downloads and extracted build trees in that cache are
 transient and removed after every apply, including failed runs. Legacy
 phpMyAdmin directories are marked `OUTDATED`; applying that item creates a
 protected backup and removes the web-served copy because no fixed upstream
@@ -502,6 +504,13 @@ The local Nginx bouncer enforces shared high-confidence decisions for
 without request enforcement; `unmanaged` skips optional dynamic enforcement.
 ACME HTTP-01 paths always bypass remediation.
 
+On an existing installation, add the selector explicitly before installing
+CrowdSec; a failed CrowdSec install never migrates an untouched Nginx layout:
+
+```bash
+lnmp --yes security vhost-modes
+```
+
 The pinned bouncer requires Nginx to have been built with Lua. Existing hosts
 are never recompiled automatically:
 
@@ -568,10 +577,13 @@ lnmp crowdsec inspect
 lnmp --yes crowdsec rules update
 ```
 
-Rule updates back up the active Hub under `/var/backups/lnmp/`, validate the
-complete engine configuration, reload only a healthy service, and verify the
-restored service after rollback. A failed rule or firewall rollback is retained
-and reported as `rollback-failed` or exit `75`, respectively. Interrupted fresh
+Rule updates briefly stop CrowdSec so a consistent root-only backup can cover
+the complete managed configuration and data trees. LNMP then updates the Hub,
+validates the complete engine configuration, restarts only a healthy service,
+and restores both trees plus service health on failure or termination. The
+Nginx bouncer remains fail-open while LAPI is unavailable. A failed rule or
+firewall rollback is retained and reported as `rollback-failed` or exit `75`,
+respectively. Interrupted fresh
 installations remove only paths and version state proven absent at preflight;
 pre-existing role/version records are rejected. The systemd sandbox exposes
 `/home/wwwlogs` read-only so Nginx acquisition remains functional without
@@ -584,10 +596,11 @@ with exit 69 rather than installing an unreviewed build.
 
 Cloudflare is not required. Without it, local CrowdSec, per-vhost modes,
 HTTP-01, and direct-origin traffic behave exactly as documented above. Existing
-hosts are unchanged until an operator runs one of these explicit commands.
+hosts remain unchanged. Before enabling trusted real-IP handling, explicitly
+run `lnmp --yes security vhost-modes`; the updater refuses an unmigrated layout
+instead of silently changing it. AOP and proxy-only never install the selector.
 
-Trust Cloudflare's current proxy ranges before using an edge bouncer or
-`CF-Connecting-IP`:
+Trust Cloudflare's current proxy ranges before using `CF-Connecting-IP`:
 
 ```bash
 lnmp --yes cloudflare real-ip update
@@ -616,6 +629,12 @@ termination signals. Configure the matching certificate at Cloudflare before
 enabling AOP; otherwise proxied requests fail closed. Other vhosts, including
 direct-only applications, remain unchanged. Proxy-only must be disabled for
 the vhost before its required AOP policy can be removed.
+Vhost deletion is refused while its managed AOP marker or CA remains, preventing
+orphaned firewall trust. Disable proxy-only, then AOP, before deleting the
+vhost. If a prior manual change already removed the vhost or managed marker,
+use `lnmp --yes cloudflare aop cleanup example.com`; cleanup refuses any active
+Nginx CA reference or unresolved proxy-only listener state and retains a
+protected rollback copy.
 
 For a dedicated origin IP, proxy-only mode can also reject non-Cloudflare
 connections at nftables before Nginx:
@@ -623,6 +642,7 @@ connections at nftables before Nginx:
 ```bash
 lnmp --yes cloudflare proxy-only enable --listen 192.0.2.10:443
 lnmp cloudflare proxy-only inspect
+lnmp --yes cloudflare proxy-only disable --listen 192.0.2.10:443
 ```
 
 This mode inspects the complete active Nginx configuration, refuses
@@ -634,29 +654,31 @@ UFW/iptables rules, and survives reboot. Port 80 is never restricted,
 preserving HTTP-01 renewal. Use a separate origin address for mixed Cloudflare
 and direct HTTPS workloads.
 
-CrowdSec decisions can be synchronized to Cloudflare with the pinned Worker
-bouncer:
+Cloudflare's supported Workers Routes API cannot set or verify route fail-open
+behavior, and the pinned CrowdSec Worker bouncer cannot own the more-specific
+no-script exclusions required for HTTP-01 and per-vhost bypass modes. LNMP
+therefore does not automate CrowdSec Worker route deployment: doing so could
+block a mixed-policy vhost or turn a Worker failure/quota event into an origin
+outage. Shared decisions remain enforced by the local Nginx bouncer and
+standalone/controller/node LAPI topology. Cloudflare WAF policy remains
+independently operator-managed.
+
+Early v1.7.41 revisions could install a CrowdSec Cloudflare Worker bouncer.
+Because the supported Routes API cannot prove fail-open behavior, current LNMP
+keeps only a retirement path:
 
 ```bash
-install -m 600 /dev/null /root/cloudflare-worker-bouncer.yaml
-# Populate lapi_key, lapi_url, account id, zone id, and a least-privilege token.
-lnmp --yes cloudflare edge-sync install \
-  --config-file /root/cloudflare-worker-bouncer.yaml
-lnmp cloudflare edge-sync inspect
+lnmp --yes cloudflare edge-sync cleanup
 ```
 
-The config must be an operator-owned non-symlink private file. Environment
-substitutions and the bouncer's implicit `.local` overlay are rejected, so
-validated credentials come only from that file. Tokens are never accepted in
-arguments or printed. Logging must remain journal-visible at `info`, `debug`,
-or `trace` level through stdout. Installation runs the upstream config/LAPI
-test and waits up to 60 seconds for the current systemd invocation to finish
-Cloudflare deployment. A failed fresh deployment removes its remote Worker
-resources before removing local files; if remote cleanup fails, root-only
-recovery files and backup evidence are retained for explicit cleanup.
-Configure the Cloudflare Worker route to fail open so an edge-sync outage
-cannot make sites unavailable; paid Workers are recommended for predictable
-limits. Local Nginx enforcement remains the authoritative fallback.
+Cleanup stops the legacy unit, invokes its authenticated remote-delete mode
+while the private config is still available, and removes local binary, config,
+unit, state, and version records only after remote deletion succeeds. A failed
+or interrupted remote deletion preserves local recovery files, restores and
+verifies the unit's previous enabled/active state, and prints a root-only
+backup path. Inspect that backup and rerun cleanup after correcting
+Cloudflare/LAPI access; do not manually remove the local files until Worker
+routes have been removed.
 
 ## SSL Certificate Management
 

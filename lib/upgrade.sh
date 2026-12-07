@@ -1011,7 +1011,7 @@ _upgrade_backup_root() {
 }
 
 _upgrade_cleanup_source_cache() {
-    local dry_run="${1:-n}" root="${LNMP_SOURCE_CACHE_ROOT:-${cur_dir}/src}"
+    local dry_run="${1:-n}" root="$LNMP_SOURCE_CACHE_ROOT"
     [[ "$dry_run" = n || "$dry_run" = y ]] || die "Invalid cleanup dry-run value."
     [[ "$root" = /* && "$root" != / && "$root" != "$cur_dir" ]] \
         || die "Unsafe source-cache path: ${root}"
@@ -2065,7 +2065,7 @@ _upgrade_db() {
     _upgrade_create_logical_backup "$dump_bin" "$logical_dump"
 
     download_src "${engine}" "$url" "$sha"
-    archive="${cur_dir}/src/$(basename "$url")"
+    archive="${LNMP_SOURCE_CACHE_ROOT}/$(basename "$url")"
     stage=$(mktemp -d /usr/local/.lnmp-db-upgrade.XXXXXX)
     case "$archive" in
         *.tar.xz) tar -xJf "$archive" -C "$stage" ;;

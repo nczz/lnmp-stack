@@ -21,8 +21,8 @@ Usage:
   lnmp cloudflare real-ip {status|inspect}
   lnmp cloudflare aop enable <domain> --ca-file /path/origin-pull-ca.pem
   lnmp cloudflare aop disable <domain>
-  lnmp cloudflare edge-sync install --config-file /private/config.yaml
-  lnmp cloudflare edge-sync {status|inspect}
+  lnmp cloudflare aop cleanup <domain>
+  lnmp cloudflare edge-sync cleanup
   lnmp cloudflare proxy-only enable --listen IP:443
   lnmp cloudflare proxy-only disable --listen IP:443
   lnmp cloudflare proxy-only inspect
@@ -32,9 +32,9 @@ Cloudflare CIDR lists over HTTPS, validates them, renders ngx_http_realip_module
 configuration, and reloads Nginx transactionally. It does not require an API
 token and does not restrict direct origin access. AOP changes only the named
 vhost's HTTPS server and requires the matching edge-side AOP configuration.
-edge-sync reads Cloudflare and CrowdSec credentials only from a root-owned
-private file. proxy-only uses a persistent nftables table and accepts only a
-dedicated IP:443 whose vhosts all have managed AOP; HTTP/80 remains unchanged.
+proxy-only uses a persistent nftables table and accepts only a dedicated IP:443
+whose vhosts all have managed AOP; HTTP/80 remains unchanged. Dynamic CrowdSec
+decisions remain local because Cloudflare cannot API-verify fail-open routes.
 EOF
 }
 
@@ -45,7 +45,6 @@ case "${1:-}" in
             update)
                 [[ $# -eq 1 ]] || die_code "$EX_USAGE" 'Usage: lnmp cloudflare real-ip update'
                 check_root
-                _repair_vhost_security_modes
                 cloudflare_real_ip_update
                 ;;
             status)
@@ -76,6 +75,12 @@ case "${1:-}" in
                 check_root
                 cloudflare_aop_set disable "$2"
                 ;;
+            cleanup)
+                [[ $# -eq 2 ]] \
+                    || die_code "$EX_USAGE" 'Usage: lnmp cloudflare aop cleanup <domain>'
+                check_root
+                cloudflare_aop_cleanup_orphan "$2"
+                ;;
             --help|-h|help) show_usage ;;
             *) show_usage; exit "$EX_USAGE" ;;
         esac
@@ -83,22 +88,11 @@ case "${1:-}" in
     edge-sync)
         shift
         case "${1:-}" in
-            install)
-                [[ $# -eq 3 && "${2:-}" = --config-file && -n "${3:-}" ]] \
-                    || die_code "$EX_USAGE" \
-                        'Usage: lnmp cloudflare edge-sync install --config-file <private.yaml>'
+            cleanup)
+                [[ $# -eq 1 ]] \
+                    || die_code "$EX_USAGE" 'Usage: lnmp cloudflare edge-sync cleanup'
                 check_root
-                cloudflare_edge_sync_install "$3"
-                ;;
-            status)
-                [[ $# -eq 1 ]] \
-                    || die_code "$EX_USAGE" 'Usage: lnmp cloudflare edge-sync status'
-                cloudflare_edge_sync_status
-                ;;
-            inspect)
-                [[ $# -eq 1 ]] \
-                    || die_code "$EX_USAGE" 'Usage: lnmp cloudflare edge-sync inspect'
-                cloudflare_edge_sync_inspect
+                cloudflare_edge_sync_cleanup
                 ;;
             --help|-h|help) show_usage ;;
             *) show_usage; exit "$EX_USAGE" ;;

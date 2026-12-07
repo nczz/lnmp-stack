@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # lib/extensions.sh — PHP extension compilation framework
+# shellcheck disable=SC2154  # lib/common.sh initializes repository paths for callers.
 #
 # Usage (from addons.sh):
 #   install_extension redis
@@ -146,7 +147,7 @@ install_extension() {
     filename="$(basename "$url")"
     download_src "${ext}" "$url" "$sha256"
     # Extract
-    cd "${cur_dir:?lib/common.sh must be sourced before lib/extensions.sh}/src" || die "Cannot cd to ${cur_dir}/src"
+    cd "$LNMP_SOURCE_CACHE_ROOT" || die "Cannot cd to ${LNMP_SOURCE_CACHE_ROOT}"
     local dirname="${filename%.tgz}"
     dirname="${dirname%.tar.gz}"
     [[ -d "$dirname" ]] && rm -rf "$dirname"

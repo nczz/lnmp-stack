@@ -190,9 +190,9 @@ _ensure_acme() {
 
     download_src "acme.sh" "$ACME_SH_URL" "$ACME_SH_SHA256"
     filename="$(basename "$ACME_SH_URL")"
-    source_dir="${cur_dir}/src/acme.sh-${ACME_SH_VER}"
+    source_dir="${LNMP_SOURCE_CACHE_ROOT}/acme.sh-${ACME_SH_VER}"
     rm -rf "$source_dir"
-    tar -xzf "${cur_dir}/src/${filename}" -C "${cur_dir}/src" \
+    tar -xzf "${LNMP_SOURCE_CACHE_ROOT}/${filename}" -C "$LNMP_SOURCE_CACHE_ROOT" \
         || die_code "$EX_UNAVAILABLE" "Failed to extract pinned acme.sh ${ACME_SH_VER}"
 
     local -a install_args=(--install --home "$ACME_HOME" --nocron)
@@ -448,10 +448,49 @@ _restore_vhost_repair_backup() {
     local backup_dir="$1" backup
     for backup in "${backup_dir}"/*.conf; do
         [[ -f "$backup" ]] || continue
-        cp -p "$backup" "${VHOST_DIR}/$(basename "$backup")"
+        cp -p "$backup" "${VHOST_DIR}/$(basename "$backup")" || return 1
     done
-    vhost_security_restore_backup "$backup_dir"
+    vhost_security_restore_backup "$backup_dir" || return 1
 }
+
+_managed_https_server_exists() {
+    local vhost_conf="$1"
+    awk '
+        function endpoint_is_443(endpoint, address, count, octets, i) {
+            if (endpoint == "443") return 1
+            if (endpoint ~ /^\[[0-9A-Fa-f:.]+\]:443$/) return 1
+            if (endpoint !~ /:443$/) return 0
+            address = endpoint
+            sub(/:443$/, "", address)
+            count = split(address, octets, ".")
+            if (count != 4) return 0
+            for (i = 1; i <= count; i++) {
+                if (octets[i] !~ /^[0-9]+$/ || octets[i] > 255) return 0
+            }
+            return 1
+        }
+        function ssl_listener(text, value, count, fields, endpoint, i) {
+            value = text
+            sub(/[[:space:]]*#.*/, "", value)
+            if (value !~ /^[[:space:]]*listen[[:space:]]+[^;]+;[[:space:]]*$/) return 0
+            sub(/^[[:space:]]*listen[[:space:]]+/, "", value)
+            sub(/;[[:space:]]*$/, "", value)
+            count = split(value, fields, /[[:space:]]+/)
+            endpoint = fields[1]
+            if (!endpoint_is_443(endpoint)) return 0
+            for (i = 2; i <= count; i++) {
+                if (fields[i] == "ssl") return 1
+            }
+            return 0
+        }
+        ssl_listener($0) {
+            found = 1
+            exit
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$vhost_conf"
+}
+
 
 # Rewrite only project-generated structural patterns. The parser tracks Nginx
 # server-block depth so an operator-owned redirect inside a location is never
@@ -468,6 +507,33 @@ _rewrite_managed_vhost() {
             copy = text
             closes = gsub(/\}/, "}", copy)
             return opens - closes
+        }
+        function endpoint_is_443(endpoint, address, count, octets, i) {
+            if (endpoint == "443") return 1
+            if (endpoint ~ /^\[[0-9A-Fa-f:.]+\]:443$/) return 1
+            if (endpoint !~ /:443$/) return 0
+            address = endpoint
+            sub(/:443$/, "", address)
+            count = split(address, octets, ".")
+            if (count != 4) return 0
+            for (i = 1; i <= count; i++) {
+                if (octets[i] !~ /^[0-9]+$/ || octets[i] > 255) return 0
+            }
+            return 1
+        }
+        function ssl_listener(text, value, count, fields, endpoint, i) {
+            value = text
+            sub(/[[:space:]]*#.*/, "", value)
+            if (value !~ /^[[:space:]]*listen[[:space:]]+[^;]+;[[:space:]]*$/) return 0
+            sub(/^[[:space:]]*listen[[:space:]]+/, "", value)
+            sub(/;[[:space:]]*$/, "", value)
+            count = split(value, fields, /[[:space:]]+/)
+            endpoint = fields[1]
+            if (!endpoint_is_443(endpoint)) return 0
+            for (i = 2; i <= count; i++) {
+                if (fields[i] == "ssl") return 1
+            }
+            return 0
         }
         function server_start(text) {
             return text ~ /^[[:space:]]*server[[:space:]]*\{[[:space:]]*$/
@@ -489,7 +555,7 @@ _rewrite_managed_vhost() {
                 server_count++
             }
             if (in_server) {
-                if ($0 ~ /^[[:space:]]*listen[[:space:]]+443[[:space:]]+ssl;/) {
+                if (ssl_listener($0)) {
                     is_ssl[server_count] = 1
                 }
                 if ($0 ~ /^[[:space:]]*return 301 https:\/\/\$host\$request_uri;[[:space:]]*$/) {
@@ -732,59 +798,157 @@ ssl_self() {
     fi
 }
 
-_apply_ssl_vhost() {
+_ssl_vhost_signal_hook() {
+    local phase="$1"
+    if [[ "${SSL_SIGNAL_AT_PHASE:-}" = "$phase" \
+            && ! -e "${SSL_SIGNAL_GUARD:-/dev/null}" ]]; then
+        : > "$SSL_SIGNAL_GUARD"
+        kill "-${SSL_SIGNAL_KIND:-TERM}" "$BASHPID"
+    fi
+}
+
+_ssl_sync_security_names() {
+    local domain="$1" backup_dir="$2" vhost_conf="$3"
+    local target mode names_output temp transaction_dir backup
+    local -a names=()
+
+    vhost_security_is_ready || return 1
+    target=$(vhost_security_mode_path "$domain")
+    [[ -e "$target" || -L "$target" ]] || return 1
+    [[ -f "$target" && ! -L "$target" ]] || return 2
+    mode=$(awk '
+        /^[[:space:]]*(#|$)/ { next }
+        NF != 2 || $2 !~ /;$/ { exit 2 }
+        {
+            current = $2
+            sub(/;$/, "", current)
+            if (mode != "" && current != mode) exit 3
+            mode = current
+        }
+        END { if (mode == "") exit 4; print mode }
+    ' "$target") || return 2
+    vhost_security_validate_mode "$mode" >/dev/null || return 2
+    names_output=$(vhost_security_names_from_file "$vhost_conf") || return 2
+    [[ -n "$names_output" ]] || return 2
+    mapfile -t names <<< "$names_output"
+
+    temp=$(mktemp "$(_vhost_security_modes_dir)/.${domain}.ssl-sync.XXXXXX") || return 2
+    if ! vhost_security_render_mode_file "$mode" "$temp" "${names[@]}"; then
+        rm -f -- "$temp"
+        return 2
+    fi
+    chmod 0644 "$temp"
+    if cmp -s -- "$target" "$temp"; then
+        rm -f -- "$temp"
+        return 1
+    fi
+
+    transaction_dir="${backup_dir}/vhost-security"
+    mkdir -p "$transaction_dir" || { rm -f -- "$temp"; return 2; }
+    chmod 0700 "$transaction_dir"
+    backup="${transaction_dir}/${domain}.conf"
+    [[ -f "$backup" ]] || cp -p -- "$target" "$backup" \
+        || { rm -f -- "$temp"; return 2; }
+    mv -- "$temp" "$target" || { rm -f -- "$temp"; return 2; }
+    return 0
+}
+
+_apply_ssl_vhost() (
     local domain="$1" more_domains="$2" webroot="$3" cert_dir="$4"
     local -a more_domain_list=()
     local server_names="$domain" policy_repaired="n" policy_rc
+    local vhost_conf backup_dir repaired="n" rewrite="none" rewrite_line
+    local transaction_started=0 mutation=0 committed=0 rollback_rc=0
+    local service="${LNMP_NGINX_SERVICE:-nginx}"
+
     if [[ -n "$more_domains" ]]; then
         read -r -a more_domain_list <<< "$more_domains"
         server_names="${domain} ${more_domain_list[*]}"
     fi
-
-    local vhost_conf="${VHOST_DIR}/${domain}.conf"
+    vhost_conf="${VHOST_DIR}/${domain}.conf"
     [[ -f "$vhost_conf" && ! -L "$vhost_conf" ]] \
         || die_code "$EX_USAGE" "Vhost config must be a regular file, not a symlink: ${vhost_conf}"
     validate_domain "$domain"
     ((${#more_domain_list[@]} == 0)) || validate_certificate_domain_list "${more_domain_list[@]}"
     validate_abs_path "webroot" "$webroot"
     validate_abs_path "certificate directory" "$cert_dir"
+    "$SYSTEMCTL_BIN" is-active --quiet "$service" \
+        || die_code "$EX_UNAVAILABLE" "Nginx service is not active; refusing vhost mutation."
+    "$NGINX_BIN" -t >/dev/null 2>&1 \
+        || die_code "$EX_UNAVAILABLE" "Existing Nginx configuration is invalid; refusing vhost mutation."
 
-    local backup_dir repaired="n"
     backup_dir="$(_vhost_repair_backup_dir)"
+    # shellcheck disable=SC2329 # Invoked indirectly by EXIT.
+    _ssl_vhost_apply_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        if (( transaction_started != 0 && mutation != 0 && committed == 0 )); then
+            if _restore_vhost_repair_backup "$backup_dir" \
+                    && "$NGINX_BIN" -t >/dev/null 2>&1 \
+                    && "$SYSTEMCTL_BIN" reload "$service" \
+                    && "$SYSTEMCTL_BIN" is-active --quiet "$service"; then
+                printf 'rolled-back\n' > "${backup_dir}/status" || rollback_rc=1
+                (( rollback_rc == 0 )) && chmod 0600 "${backup_dir}/status"
+                printf 'SSL vhost update rolled back. Backup: %s\n' "$backup_dir" >&2
+            else
+                rollback_rc=1
+            fi
+            if (( rollback_rc != 0 )); then
+                printf 'rollback-failed\n' > "${backup_dir}/status" 2>/dev/null || true
+                printf 'SSL vhost update rollback failed. Backup: %s\n' "$backup_dir" >&2
+                (( exit_code != 0 )) || exit_code=$EX_UNAVAILABLE
+            fi
+        fi
+        exit "$exit_code"
+    }
+    trap _ssl_vhost_apply_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    mkdir -p "$backup_dir"
+    chmod 0700 "$backup_dir"
+    cp -p "$vhost_conf" "${backup_dir}/$(basename "$vhost_conf")"
+    printf 'pending\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    transaction_started=1
+    mutation=1
+
     if _rewrite_managed_vhost "$vhost_conf" "$server_names" "$backup_dir"; then
         repaired="y"
     fi
-    if grep -q 'listen 443' "$vhost_conf" 2>/dev/null; then
-        if vhost_security_sync_vhost "$domain" "$backup_dir" "$vhost_conf"; then
+    _ssl_vhost_signal_hook rewrite
+
+    if _managed_https_server_exists "$vhost_conf"; then
+        if _ssl_sync_security_names "$domain" "$backup_dir" "$vhost_conf"; then
             policy_repaired="y"
+            _ssl_vhost_signal_hook policy
         else
             policy_rc=$?
-            if (( policy_rc > 1 )); then
-                _restore_vhost_repair_backup "$backup_dir"
-                die_code "$EX_UNAVAILABLE" \
-                    "Cannot synchronize aliases in the vhost security policy for ${domain}; vhost changes were restored."
-            fi
+            (( policy_rc <= 1 )) || die_code "$EX_UNAVAILABLE" \
+                "Cannot synchronize aliases in the vhost security policy for ${domain}."
         fi
         if [[ "$repaired" = y || "$policy_repaired" = y ]]; then
-            _validate_and_reload_vhosts "$backup_dir"
+            "$NGINX_BIN" -t && "$SYSTEMCTL_BIN" reload "$service" \
+                && "$SYSTEMCTL_BIN" is-active --quiet "$service" \
+                || die_code "$EX_UNAVAILABLE" "Nginx rejected the SSL vhost update."
+            printf 'completed\n' > "${backup_dir}/status"
+            chmod 0600 "${backup_dir}/status"
+            committed=1
             echo "Existing SSL vhost reconciled."
             echo "Backup: ${backup_dir}"
         else
+            printf 'completed\n' > "${backup_dir}/status"
+            chmod 0600 "${backup_dir}/status"
+            committed=1
             echo "SSL vhost is already current: ${vhost_conf}"
         fi
         return 0
     fi
 
-    local rewrite="none" rewrite_line
     rewrite_line=$(grep -m1 'include rewrite/' "$vhost_conf" 2>/dev/null \
         | sed 's/.*include //' | tr -d ';' || true)
     [[ -n "$rewrite_line" ]] && rewrite="$rewrite_line"
-
-    mkdir -p "$backup_dir"
-    chmod 0700 "$backup_dir"
-    [[ -f "${backup_dir}/$(basename "$vhost_conf")" ]] \
-        || cp -p "$vhost_conf" "${backup_dir}/$(basename "$vhost_conf")"
-
     if ! grep -q 'return 301 https' "$vhost_conf" 2>/dev/null; then
         local do_redirect="${FORCE_REDIRECT:-}"
         if [[ -z "$do_redirect" ]]; then
@@ -839,21 +1003,24 @@ server {
     }
 }
 EOF
-    if vhost_security_sync_vhost "$domain" "$backup_dir" "$vhost_conf"; then
+    _ssl_vhost_signal_hook append
+    if _ssl_sync_security_names "$domain" "$backup_dir" "$vhost_conf"; then
         policy_repaired="y"
+        _ssl_vhost_signal_hook policy
     else
         policy_rc=$?
-        if (( policy_rc > 1 )); then
-            _restore_vhost_repair_backup "$backup_dir"
-            die_code "$EX_UNAVAILABLE" \
-                "Cannot synchronize aliases in the vhost security policy for ${domain}; vhost changes were restored."
-        fi
+        (( policy_rc <= 1 )) || die_code "$EX_UNAVAILABLE" \
+            "Cannot synchronize aliases in the vhost security policy for ${domain}."
     fi
-
-    _validate_and_reload_vhosts "$backup_dir"
+    "$NGINX_BIN" -t && "$SYSTEMCTL_BIN" reload "$service" \
+        && "$SYSTEMCTL_BIN" is-active --quiet "$service" \
+        || die_code "$EX_UNAVAILABLE" "Nginx rejected the SSL vhost update."
+    printf 'completed\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    committed=1
     echo "Nginx vhost updated with SSL."
     echo "Backup: ${backup_dir}"
-}
+)
 
 show_usage() {
     cat <<'EOF'
@@ -901,6 +1068,10 @@ reject_extra_args() {
     die_code "$EX_USAGE" "Unexpected argument: $1. Usage: ${usage}"
 }
 
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0
+fi
 
 # --- Main ---
 case "${1:-}" in

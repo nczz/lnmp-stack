@@ -151,6 +151,22 @@ crowdsec_validate_machine_credentials_target "${TEST_TMP}/machine.yaml" \
 rc=$?
 set -e
 assert_eq 64 "$rc" 'machine credential target mismatch code'
+printf '%s\n' 'controller:' '  url: https://10.0.0.6:8080' \
+    'url: https://10.0.0.5:8080' 'login: node' > "${TEST_TMP}/machine-nested-url.yaml"
+set +e
+crowdsec_validate_machine_credentials_target "${TEST_TMP}/machine-nested-url.yaml" \
+    'https://10.0.0.5:8080' >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'nested machine credential URL rejection code'
+printf '%s\n' 'url: https://10.0.0.5:8080' 'url: https://10.0.0.5:8080/' \
+    'login: node' > "${TEST_TMP}/machine-duplicate-url.yaml"
+set +e
+crowdsec_validate_machine_credentials_target "${TEST_TMP}/machine-duplicate-url.yaml" \
+    'https://10.0.0.5:8080' >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'duplicate machine credential URL rejection code'
 grep -Fq 'BindReadOnlyPaths=/home/wwwlogs' "${REPO_DIR}/conf/crowdsec/crowdsec.service" \
     || fail 'CrowdSec service cannot read Nginx logs'
 
@@ -205,13 +221,20 @@ assert_line 'header = "X-Api-Key: abcdefghijklmnopqrstuvwxyz123456"' \
     "$FAKE_CURL_CONFIG" 'secret-safe bouncer authentication probe'
 grep -Fq -- '-q --noproxy * --config -' "$FAKE_CURL_LOG" \
     || fail 'curl probe did not disable user config and proxies'
-mkdir -p "$(dirname "$CSCLI_BIN")" "${CROWDSEC_CONFIG_DIR}/hub"
+mkdir -p "$(dirname "$CSCLI_BIN")" "${CROWDSEC_CONFIG_DIR}/hub" \
+    "${CROWDSEC_CONFIG_DIR}/scenarios" "$CROWDSEC_DATA_DIR"
 printf '%s\n' original > "${CROWDSEC_CONFIG_DIR}/hub/marker"
+printf '%s\n' original > "${CROWDSEC_CONFIG_DIR}/scenarios/marker"
+printf '%s\n' original > "${CROWDSEC_DATA_DIR}/marker"
 printf '%s\n' 'common: {}' > "${CROWDSEC_CONFIG_DIR}/config.yaml"
 cat > "$CSCLI_BIN" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_CSCLI_LOG"
-if [[ "$*" == *'hub update'* ]]; then printf '%s\n' changed > "$CROWDSEC_CONFIG_DIR/hub/marker"; fi
+if [[ "$*" == *'hub update'* ]]; then
+    printf '%s\n' changed > "$CROWDSEC_CONFIG_DIR/hub/marker"
+    rm -f "$CROWDSEC_CONFIG_DIR/scenarios/marker"
+    printf '%s\n' changed > "$CROWDSEC_DATA_DIR/marker"
+fi
 if [[ "$*" == *'hub upgrade'* && "${FAKE_HUB_FAIL:-0}" = 1 ]]; then exit 1; fi
 if [[ "$*" == *'bouncers add'* ]]; then
     [[ -f "$FAKE_ENGINE_ACTIVE" ]] || exit 69
@@ -226,8 +249,16 @@ EOF
 cat > "$CROWDSEC_SYSTEMCTL" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_SYSTEMCTL_LOG"
-if [[ "$*" = 'restart crowdsec' ]]; then : > "$FAKE_ENGINE_ACTIVE"; fi
-if [[ "$*" = 'reload crowdsec' && "${FAKE_RELOAD_FAIL:-0}" = 1 ]]; then exit 1; fi
+if [[ "$*" = 'stop crowdsec' && "${FAKE_STOP_FAIL:-0}" = 1 ]]; then exit 1; fi
+if [[ "$*" = 'stop crowdsec' ]]; then rm -f "$FAKE_CROWDSEC_ACTIVE"; fi
+if [[ "$*" = 'restart crowdsec' ]]; then
+    : > "$FAKE_ENGINE_ACTIVE"
+    : > "$FAKE_CROWDSEC_ACTIVE"
+fi
+if [[ "$*" = 'start crowdsec' && "${FAKE_RELOAD_FAIL:-0}" = 1 ]]; then exit 1; fi
+if [[ "$*" = 'start crowdsec' ]]; then : > "$FAKE_CROWDSEC_ACTIVE"; fi
+if [[ "$*" = 'is-active --quiet crowdsec' ]]; then [[ -f "$FAKE_CROWDSEC_ACTIVE" ]]; exit; fi
+if [[ "$*" = 'reload nginx' && "${FAKE_NGINX_RELOAD_FAIL:-0}" = 1 ]]; then exit 1; fi
 exit 0
 EOF
 cat > "$CROWDSEC_NGINX_BIN" <<'EOF'
@@ -237,14 +268,21 @@ EOF
 chmod +x "$CSCLI_BIN" "$CROWDSEC_BIN" "$CROWDSEC_SYSTEMCTL" "$CROWDSEC_NGINX_BIN"
 export FAKE_CSCLI_LOG="${TEST_TMP}/cscli.log"
 export FAKE_SYSTEMCTL_LOG="${TEST_TMP}/systemctl.log"
+export FAKE_CROWDSEC_ACTIVE="${TEST_TMP}/crowdsec-active"
 
 export FAKE_ENGINE_ACTIVE="${TEST_TMP}/engine-active"
+: > "$FAKE_CROWDSEC_ACTIVE"
 crowdsec_rules_update > "${TEST_TMP}/rules-success.out"
 SUCCESS_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/rules-success.out")
 assert_eq completed "$(cat "${SUCCESS_BACKUP}/status")" 'successful rules status'
 assert_eq changed "$(cat "${CROWDSEC_CONFIG_DIR}/hub/marker")" 'successful rules content'
+assert_eq changed "$(cat "${CROWDSEC_DATA_DIR}/marker")" 'successful Hub data content'
+[[ ! -e "${CROWDSEC_CONFIG_DIR}/scenarios/marker" ]] \
+    || fail 'successful Hub upgrade retained removed scenario'
 
 printf '%s\n' stable > "${CROWDSEC_CONFIG_DIR}/hub/marker"
+printf '%s\n' stable > "${CROWDSEC_CONFIG_DIR}/scenarios/marker"
+printf '%s\n' stable > "${CROWDSEC_DATA_DIR}/marker"
 export FAKE_HUB_FAIL=1
 set +e
 crowdsec_rules_update > "${TEST_TMP}/rules-fail.out" 2> "${TEST_TMP}/rules-fail.err"
@@ -253,9 +291,30 @@ set -e
 unset FAKE_HUB_FAIL
 assert_eq 75 "$rc" 'failed rules update code'
 assert_eq stable "$(cat "${CROWDSEC_CONFIG_DIR}/hub/marker")" 'rules rollback content'
+assert_eq stable "$(cat "${CROWDSEC_CONFIG_DIR}/scenarios/marker")" \
+    'rules rollback scenario content'
+assert_eq stable "$(cat "${CROWDSEC_DATA_DIR}/marker")" 'rules rollback data content'
 ROLLBACK_STATUS=$(find "$CROWDSEC_BACKUP_ROOT" -type f -name status -exec grep -l '^rolled-back$' {} + | tail -n 1)
 [[ -n "$ROLLBACK_STATUS" ]] || fail 'rules rollback status missing'
 
+
+printf '%s\n' stable > "${CROWDSEC_CONFIG_DIR}/hub/marker"
+_crowdsec_run_cscli() {
+    case "$*" in
+        'hub update') printf '%s\n' changed > "${CROWDSEC_CONFIG_DIR}/hub/marker" ;;
+        'hub upgrade') kill -TERM "$BASHPID" ;;
+    esac
+}
+set +e
+crowdsec_rules_update > "${TEST_TMP}/rules-signal.out" 2> "${TEST_TMP}/rules-signal.err"
+rc=$?
+set -e
+assert_eq 143 "$rc" 'interrupted rules update code'
+assert_eq stable "$(cat "${CROWDSEC_CONFIG_DIR}/hub/marker")" 'signal rules rollback content'
+SIGNAL_BACKUP=$(awk -F 'Backup: ' '/Backup: / {print $2}' "${TEST_TMP}/rules-signal.err")
+assert_eq rolled-back "$(cat "${SIGNAL_BACKUP}/status")" 'signal rules rollback status'
+# shellcheck source=/dev/null
+source "${REPO_DIR}/lib/crowdsec.sh"
 printf '%s\n' stable > "${CROWDSEC_CONFIG_DIR}/hub/marker"
 export FAKE_HUB_FAIL=1 FAKE_RELOAD_FAIL=1
 set +e
@@ -287,14 +346,72 @@ set -e
 assert_eq 64 "$rc" 'node allowlist rejection code'
 printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
 
+# Fresh-install rollback must stop CrowdSec before deleting files and report
+# failed Nginx restoration rather than claiming cleanup succeeded.
+(
+    export CROWDSEC_CONFIG_DIR="${TEST_TMP}/remove-stop/config"
+    export CROWDSEC_DATA_DIR="${TEST_TMP}/remove-stop/data"
+    export CROWDSEC_PLUGIN_DIR="${TEST_TMP}/remove-stop/plugins"
+    export CROWDSEC_LUA_DIR="${TEST_TMP}/remove-stop/lua"
+    export CROWDSEC_LUA_DATA_DIR="${TEST_TMP}/remove-stop/lua-data"
+    export CROWDSEC_BIN="${TEST_TMP}/remove-stop/bin/crowdsec"
+    export CSCLI_BIN="${TEST_TMP}/remove-stop/bin/cscli"
+    export CROWDSEC_SERVICE_FILE="${TEST_TMP}/remove-stop/crowdsec.service"
+    export CROWDSEC_ROLE_FILE="${TEST_TMP}/remove-stop/role"
+    export CROWDSEC_ENFORCEMENT_FILE="${TEST_TMP}/remove-stop/enforcement.conf"
+    mkdir -p "$CROWDSEC_CONFIG_DIR" "$(dirname "$CROWDSEC_SERVICE_FILE")"
+    : > "$CROWDSEC_SERVICE_FILE"
+    export FAKE_STOP_FAIL=1
+    if _crowdsec_remove_install; then
+        fail 'failed CrowdSec stop was ignored during install rollback'
+    fi
+    [[ -f "$CROWDSEC_SERVICE_FILE" ]] \
+        || fail 'install rollback deleted files after CrowdSec stop failure'
+)
+(
+    export CROWDSEC_CONFIG_DIR="${TEST_TMP}/remove-nginx/config"
+    export CROWDSEC_DATA_DIR="${TEST_TMP}/remove-nginx/data"
+    export CROWDSEC_PLUGIN_DIR="${TEST_TMP}/remove-nginx/plugins"
+    export CROWDSEC_LUA_DIR="${TEST_TMP}/remove-nginx/lua"
+    export CROWDSEC_LUA_DATA_DIR="${TEST_TMP}/remove-nginx/lua-data"
+    export CROWDSEC_BIN="${TEST_TMP}/remove-nginx/bin/crowdsec"
+    export CSCLI_BIN="${TEST_TMP}/remove-nginx/bin/cscli"
+    export CROWDSEC_SERVICE_FILE="${TEST_TMP}/remove-nginx/crowdsec.service"
+    export CROWDSEC_ROLE_FILE="${TEST_TMP}/remove-nginx/role"
+    export CROWDSEC_ENFORCEMENT_FILE="${TEST_TMP}/remove-nginx/enforcement.conf"
+    mkdir -p "$CROWDSEC_CONFIG_DIR" "$(dirname "$CROWDSEC_SERVICE_FILE")" \
+        "$(dirname "$CROWDSEC_ENFORCEMENT_FILE")"
+    : > "$CROWDSEC_SERVICE_FILE"
+    : > "$CROWDSEC_ENFORCEMENT_FILE"
+    export FAKE_NGINX_RELOAD_FAIL=1
+    if _crowdsec_remove_install; then
+        fail 'failed Nginx reload was ignored during install rollback'
+    fi
+)
+
 
 # A locally generated bouncer key requires a running LAPI. Exercise the install
 # ordering with archive and filesystem mutations replaced by deterministic fakes.
-download_src() { return 0; }
+vhost_security_require_ready() { return 0; }
+download_src() {
+    if [[ -n "${RACE_MACHINE_SOURCE:-}" && ! -e "${TEST_TMP}/credential-decoy-installed" ]]; then
+        printf '%s\n' 'url: https://10.0.0.99:8080' 'login: decoy' 'password: decoy' \
+            > "$RACE_MACHINE_SOURCE"
+        printf '%s\n' 'zyxwvutsrqponmlkjihgfedcba654321' > "$RACE_KEY_SOURCE"
+        : > "${TEST_TMP}/credential-decoy-installed"
+    fi
+    return 0
+}
 _crowdsec_install_preflight() { return 0; }
 _crowdsec_install_dependencies() { return 0; }
 # shellcheck disable=SC2329  # Invoked by crowdsec_install in its subshell.
-_crowdsec_install_engine_files() { printf '%s\n' engine-files >> "${TEST_TMP}/install-order"; }
+_crowdsec_install_engine_files() {
+    printf '%s\n' engine-files >> "${TEST_TMP}/install-order"
+    if [[ -n "$4" ]]; then
+        printf '%s\n' "$4" > "${TEST_TMP}/last-machine-snapshot"
+        cp "$4" "${TEST_TMP}/consumed-machine-credentials"
+    fi
+}
 _crowdsec_install_hub() { printf '%s\n' hub >> "${TEST_TMP}/install-order"; }
 _crowdsec_install_bouncer() {
     [[ "$3" = 'abcdefghijklmnopqrstuvwxyz123456' ]] || return 1
@@ -317,7 +434,24 @@ crowdsec_install standalone 127.0.0.1:8080 '' '' '' > "${TEST_TMP}/install.out"
 assert_line 'restart crowdsec' "$FAKE_SYSTEMCTL_LOG" 'engine starts before local bouncer registration'
 assert_line bouncer "${TEST_TMP}/install-order" 'bouncer install completed'
 
+RACE_MACHINE_SOURCE="${TEST_TMP}/race-machine.yaml"
+RACE_KEY_SOURCE="${TEST_TMP}/race-bouncer-key"
+printf '%s\n' 'url: https://10.0.0.5:8080/' 'login: original' 'password: original' \
+    > "$RACE_MACHINE_SOURCE"
+printf '%s\n' 'abcdefghijklmnopqrstuvwxyz123456' > "$RACE_KEY_SOURCE"
+chmod 0600 "$RACE_MACHINE_SOURCE" "$RACE_KEY_SOURCE"
+crowdsec_install node '' 'https://10.0.0.5:8080' "$RACE_MACHINE_SOURCE" "$RACE_KEY_SOURCE" \
+    > "${TEST_TMP}/install-race.out"
+assert_line 'url: https://10.0.0.5:8080/' "${TEST_TMP}/consumed-machine-credentials" \
+    'machine credential snapshot resisted source replacement'
+assert_line 'login: original' "${TEST_TMP}/consumed-machine-credentials" \
+    'machine credential snapshot resisted decoy content'
+MACHINE_SNAPSHOT=$(cat "${TEST_TMP}/last-machine-snapshot")
+[[ ! -e "$MACHINE_SNAPSHOT" ]] || fail 'credential snapshot survived successful install'
+unset RACE_MACHINE_SOURCE RACE_KEY_SOURCE
+
 _crowdsec_install_engine_files() {
+    [[ -z "$4" ]] || printf '%s\n' "$4" > "${TEST_TMP}/interrupted-machine-snapshot"
     kill -TERM "$BASHPID"
 }
 _crowdsec_remove_install() {
@@ -325,11 +459,15 @@ _crowdsec_remove_install() {
 }
 rm -f "${TEST_TMP}/interrupt-cleanup"
 set +e
-crowdsec_install standalone 127.0.0.1:8080 '' '' '' > "${TEST_TMP}/interrupt.out" 2>&1
+crowdsec_install node '' 'https://10.0.0.5:8080' \
+    "${TEST_TMP}/race-machine.yaml" "${TEST_TMP}/race-bouncer-key" \
+    > "${TEST_TMP}/interrupt.out" 2>&1
 rc=$?
 set -e
 assert_eq 143 "$rc" 'interrupted install code'
 [[ -f "${TEST_TMP}/interrupt-cleanup" ]] || fail 'interrupted install cleanup missing'
+INTERRUPTED_SNAPSHOT=$(cat "${TEST_TMP}/interrupted-machine-snapshot")
+[[ ! -e "$INTERRUPTED_SNAPSHOT" ]] || fail 'credential snapshot survived interrupted install'
 set +e
 env LNMP_ASSUME_YES=1 bash "${REPO_DIR}/tools/crowdsec.sh" install \
     --role controller --listen 10.0.0.5:8080 > "${TEST_TMP}/cli-controller.out" 2>&1
@@ -342,5 +480,10 @@ env LNMP_ASSUME_YES=1 bash "${REPO_DIR}/tools/crowdsec.sh" install --role invali
 rc=$?
 set -e
 assert_eq 64 "$rc" 'CLI invalid role code'
+if grep -Fq '_repair_vhost_security_modes' "${REPO_DIR}/tools/crowdsec.sh"; then
+    fail 'CrowdSec install still performs implicit vhost migration'
+fi
+grep -Fq 'vhost_security_require_ready' "${REPO_DIR}/tools/crowdsec.sh" \
+    || fail 'CrowdSec install does not require explicit vhost migration'
 
 echo 'crowdsec core behavior tests passed'

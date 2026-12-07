@@ -55,8 +55,8 @@ install_nginx() {
 
     if [[ "${Enable_Nginx_Openssl}" = 'y' ]]; then
         _prepare_nginx_openssl
-        cd "${cur_dir}/src/nginx-${NGINX_VER}" || die "Cannot enter Nginx source directory"
-        nginx_configure_args+=( "--with-openssl=${cur_dir}/src/openssl-${OPENSSL_VER}" )
+        cd "${LNMP_SOURCE_CACHE_ROOT}/nginx-${NGINX_VER}" || die "Cannot enter Nginx source directory"
+        nginx_configure_args+=( "--with-openssl=${LNMP_SOURCE_CACHE_ROOT}/openssl-${OPENSSL_VER}" )
         nginx_configure_args+=( "--with-openssl-opt=no-shared no-threads no-tests" )
         [[ "${Enable_Nginx_HTTP3:-y}" = y ]] \
             && nginx_configure_args+=( --with-http_v3_module )
@@ -70,8 +70,8 @@ install_nginx() {
         export LUAJIT_LIB=/usr/local/lib
         export LUAJIT_INC=/usr/local/include/luajit-2.1
         nginx_configure_args+=(
-            "--add-module=${cur_dir}/src/ngx_devel_kit-${NGX_DEVEL_KIT_VER}"
-            "--add-module=${cur_dir}/src/lua-nginx-module-${LUA_NGINX_MODULE_VER}"
+            "--add-module=${LNMP_SOURCE_CACHE_ROOT}/ngx_devel_kit-${NGX_DEVEL_KIT_VER}"
+            "--add-module=${LNMP_SOURCE_CACHE_ROOT}/lua-nginx-module-${LUA_NGINX_MODULE_VER}"
         )
     fi
 
@@ -81,7 +81,7 @@ install_nginx() {
         nginx_configure_args+=( "${nginx_extra_args[@]}" )
     fi
 
-    cd "${cur_dir}/src/nginx-${NGINX_VER}" || die "Cannot enter Nginx source directory"
+    cd "${LNMP_SOURCE_CACHE_ROOT}/nginx-${NGINX_VER}" || die "Cannot enter Nginx source directory"
     export PKG_CONFIG_PATH="/usr/lib/${ARCH}-linux-gnu/pkgconfig:/usr/share/pkgconfig"
 
     ./configure "${nginx_configure_args[@]}" 2>&1 | tee -a "$LOG_FILE"
@@ -126,13 +126,13 @@ install_nginx() {
 }
 
 _prepare_nginx_openssl() {
-    cd "${cur_dir}/src" || die "Cannot enter source directory"
+    cd "$LNMP_SOURCE_CACHE_ROOT" || die "Cannot enter source directory"
     tar_cd "openssl-${OPENSSL_VER}.tar.gz" "openssl-${OPENSSL_VER}"
 
     local patch_index patch_file
     for patch_index in "${!OPENSSL_PATCH_URLS[@]}"; do
         patch_file="$(basename "${OPENSSL_PATCH_URLS[$patch_index]}")"
-        patch --batch --forward -p1 < "${cur_dir}/src/${patch_file}" 2>&1 | tee -a "$LOG_FILE"
+        patch --batch --forward -p1 < "${LNMP_SOURCE_CACHE_ROOT}/${patch_file}" 2>&1 | tee -a "$LOG_FILE"
         [[ ${PIPESTATUS[0]} -eq 0 ]] || die "Failed to apply OpenSSL patch: ${patch_file}"
     done
     if [[ -n "$OPENSSL_SECURITY_PATCHSET" ]]; then
@@ -162,7 +162,7 @@ _install_nginx_lua_deps() {
     download_src "lua-nginx-module" "$LUA_NGINX_MODULE_URL" "$LUA_NGINX_MODULE_SHA256"
     download_src "ngx_devel_kit" "$NGX_DEVEL_KIT_URL" "$NGX_DEVEL_KIT_SHA256"
     # Build LuaJIT
-    cd "${cur_dir}/src" || die "Cannot enter source directory"
+    cd "$LNMP_SOURCE_CACHE_ROOT" || die "Cannot enter source directory"
     tar zxf "v${LUAJIT_VER}.tar.gz"
     cd "luajit2-${LUAJIT_VER}" || die "Cannot enter LuaJIT source directory"
     make -j"$(nproc)" PREFIX=/usr/local
@@ -170,7 +170,7 @@ _install_nginx_lua_deps() {
     ldconfig
 
     # Extract modules
-    cd "${cur_dir}/src" || die "Cannot enter source directory"
+    cd "$LNMP_SOURCE_CACHE_ROOT" || die "Cannot enter source directory"
     tar zxf "v${LUA_NGINX_MODULE_VER}.tar.gz"
     tar zxf "v${NGX_DEVEL_KIT_VER}.tar.gz"
 }

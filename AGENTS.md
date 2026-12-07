@@ -155,11 +155,12 @@ Never loop blindly.
 ### Optional Cloudflare origin controls
 
 Cloudflare is never a prerequisite for local CrowdSec, per-vhost policy, SSL,
-or direct-origin service. Existing hosts are unchanged until an operator runs
-an explicit `lnmp cloudflare` command.
+or direct-origin service. Existing hosts are unchanged. Before trusted real-IP
+handling, operators MUST run `lnmp --yes security vhost-modes`; the updater
+MUST refuse an unmigrated layout. AOP and proxy-only never install the selector.
 
 Run `lnmp --yes cloudflare real-ip update` before trusting
-`CF-Connecting-IP` or installing edge synchronization. The updater downloads
+`CF-Connecting-IP`. The updater downloads
 Cloudflare's official IPv4 and IPv6 ranges over bounded HTTPS, rejects
 incomplete/private/duplicate/overlapping data, validates the complete Nginx
 configuration, reloads only a healthy service, and restores the prior file on
@@ -178,6 +179,10 @@ Configure the matching edge-side certificate first. AOP changes exactly one
 named HTTPS server and rolls it back on failed validation, reload, or
 termination. It MUST NOT be assumed to protect other vhosts. Disable a
 vhost's proxy-only listener before removing the AOP policy it requires.
+If an interrupted or manual change left only the managed CA behind, run
+`lnmp --yes cloudflare aop cleanup <domain>`. Cleanup MUST refuse an active
+Nginx reference, an active managed marker, or proxy-only state whose dependency
+cannot be disproved; it preserves a protected rollback copy.
 
 `lnmp --yes cloudflare proxy-only enable --listen IP:443` is stronger and must
 be used only on a dedicated exact-address listener. It inspects the complete
@@ -187,19 +192,20 @@ persistent dedicated nftables table after standard firewall loaders, and
 leaves port 80 untouched for HTTP-01. Mixed Cloudflare/direct HTTPS workloads
 require separate origin addresses.
 
-The CrowdSec Cloudflare Worker bouncer accepts secrets only through
-`--config-file` pointing to an operator-owned, non-symlink private file.
-Environment substitutions and the implicit `.local` overlay are prohibited.
-Tokens MUST NOT appear in arguments, logs, commits, issues, or agent output.
-Logging MUST remain journal-visible at `info`, `debug`, or `trace` through
-stdout. Installation MUST pass the upstream config/LAPI test and observe the
-current systemd invocation complete Cloudflare deployment before recording
-success. Failed fresh deployment MUST remove remote Worker resources before
-local files; failed remote cleanup retains root-only recovery files and backup
-evidence. Use a zone-scoped least-privilege token, set every Worker route to
-**fail open**, and prefer paid Workers for predictable quotas. Local Nginx
-enforcement remains the fallback if Cloudflare or edge synchronization is
-unavailable.
+Cloudflare Worker route deployment is deliberately not automated. The
+supported Cloudflare API cannot set or verify route fail-open behavior, and
+the pinned CrowdSec Worker bouncer cannot own the no-script exclusions needed
+for HTTP-01 and `observe`/`unmanaged` vhosts. Agents MUST NOT deploy it and
+claim equivalent per-vhost or availability guarantees. Shared decisions stay
+on the local Nginx bouncer and CrowdSec controller/node topology; Cloudflare
+WAF policy is independently operator-managed.
+Previously deployed edge-sync installations MUST be retired with
+`lnmp --yes cloudflare edge-sync cleanup`. The cleanup MUST remove remote
+Worker resources before deleting its private local config and binary. If
+remote deletion fails or is interrupted, local recovery files and protected
+status evidence MUST remain and the prior enabled/active unit state MUST be
+restored and verified. Fix API/LAPI access and rerun cleanup rather than
+deleting those files manually.
 
 ---
 
@@ -336,7 +342,7 @@ When you cannot prompt, these MUST be passed as arguments or the command exits `
 | `db export <name>` | `<name>` |
 | `cloudflare aop enable <domain> --ca-file <file>` | one managed domain and an absolute CA certificate path |
 | `cloudflare aop disable <domain>` | one domain with managed AOP enabled |
-| `cloudflare edge-sync install --config-file <file>` | an operator-owned private YAML file containing LAPI and Cloudflare credentials |
+| `cloudflare aop cleanup <domain>` | one domain with an orphan managed AOP CA and no active Nginx/proxy-only dependency |
 | `cloudflare proxy-only enable\|disable --listen <IP>:443` | one explicit non-loopback origin address on port 443 |
 | `upgrade apply <selection>` | `outdated`, `all`, or one or more component names; an empty selection exits `64` |
 
@@ -385,9 +391,10 @@ both the logical dump and previous binary prefix until application checks
 pass. Binary rollback is best-effort after database metadata migration; the
 logical dump remains the authoritative recovery path.
 
-Source archives and extracted build trees under `src/` are transient and MUST
-be removed after every apply, including failures. `lnmp upgrade cleanup
---dry-run` previews cleanup; `cleanup` removes transient cache and only expired
+Source archives and extracted build trees under the dedicated root-owned
+`/var/cache/lnmp/src` tree are transient and MUST be removed after every apply,
+including failures. `lnmp upgrade cleanup --dry-run` previews cleanup;
+`cleanup` removes transient cache and only expired
 backups marked `completed`, retaining at least the newest three. It MUST NOT
 remove pending, rolled-back, rollback-failed, symlinked, or unclassified legacy
 backups. Required rollback evidence remains root-only until its observation
@@ -504,6 +511,9 @@ CrowdSec is optional and independent of Cloudflare. Installation requires an
 existing Lua-enabled Nginx build; automation MUST NOT silently recompile or
 replace Nginx to satisfy that prerequisite. The pinned engine release is
 x86_64-only, and unsupported architectures MUST stop with exit `69`.
+Existing installations MUST run `lnmp --yes security vhost-modes` explicitly
+before CrowdSec installation. CrowdSec automation MUST refuse an unmigrated
+layout rather than alter Nginx as a side effect of a later failed install.
 
 ```bash
 lnmp --yes crowdsec install --role standalone
@@ -537,10 +547,13 @@ hardening remains active. ACME HTTP-01 paths always bypass remediation.
 Default profiles emit bans only; API/webhook sites MUST NOT receive browser
 CAPTCHA. Maintained good-actor content is installed for verified crawlers.
 
-Use `lnmp --yes crowdsec rules update` for dynamic Hub content. It backs up the
-active Hub, validates CrowdSec, reloads only on success, restores the Hub on
-failure, and records `rollback-failed` if restored service health cannot be
-proved. Use `lnmp --yes crowdsec allow add <IP-or-CIDR>` on a standalone host
+Use `lnmp --yes crowdsec rules update` for dynamic Hub content. It briefly
+stops CrowdSec, backs up the complete managed configuration and data trees,
+updates and validates the Hub, and restarts only a healthy service. Failure or
+termination restores both trees and service health; an unproved restoration
+MUST be recorded as `rollback-failed`. The Nginx bouncer remains fail-open
+while LAPI is unavailable. Use `lnmp --yes crowdsec allow add <IP-or-CIDR>`
+on a standalone host
 or controller for immediate operator allowlists; nodes consume controller
 state and reject local allowlist mutation. Binary changes remain
 pinned-version upgrades, not rule updates.

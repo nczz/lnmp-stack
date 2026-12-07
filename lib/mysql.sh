@@ -157,7 +157,7 @@ _install_mysql() {
     cd /usr/local/ || die "Cannot enter /usr/local"
     local tarball
     tarball="$(basename "$MYSQL_URL")"
-    tar Jxf "${cur_dir}/src/${tarball}"
+    tar Jxf "${LNMP_SOURCE_CACHE_ROOT}/${tarball}"
 
     # MySQL binary tarball extracts to mysql-VERSION-linux-glibcX.XX-ARCH
     local extracted_dir="" candidate
@@ -227,7 +227,7 @@ _install_mariadb() {
     cd /usr/local/ || die "Cannot enter /usr/local"
     local tarball
     tarball="$(basename "$MARIADB_URL")"
-    tar zxf "${cur_dir}/src/${tarball}"
+    tar zxf "${LNMP_SOURCE_CACHE_ROOT}/${tarball}"
 
     # MariaDB binary tarball extracts to mariadb-VERSION-linux-systemd-ARCH
     local extracted_dir="" candidate

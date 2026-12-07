@@ -42,6 +42,23 @@ esac
 EOF
 chmod +x "${FAKE_BIN}/nginx" "${FAKE_BIN}/systemctl"
 
+SIGNAL_BIN="${TEST_TMP}/signal-bin"
+mkdir -p "$SIGNAL_BIN"
+cat > "${SIGNAL_BIN}/mv" <<'EOF'
+#!/usr/bin/env bash
+destination="${!#}"
+/bin/mv "$@"
+rc=$?
+if (( rc == 0 )) && [[ -n "${FAKE_MV_SIGNAL:-}" \
+        && "$destination" = "${FAKE_MV_SIGNAL_DEST:-}" \
+        && ! -e "${FAKE_MV_SIGNAL_MARKER:-}" ]]; then
+    : > "$FAKE_MV_SIGNAL_MARKER"
+    kill "-${FAKE_MV_SIGNAL}" "$PPID"
+fi
+exit "$rc"
+EOF
+chmod +x "${SIGNAL_BIN}/mv"
+
 export FAKE_NGINX_COUNT="${TEST_TMP}/nginx.count"
 export FAKE_NGINX_LOG="${TEST_TMP}/nginx.log"
 export FAKE_SYSTEMCTL_LOG="${TEST_TMP}/systemctl.log"
@@ -135,6 +152,13 @@ assert_line 'include security/edge.d/*.conf;' \
 assert_eq 3 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" \
     'canonical map replacement reload count'
 
+# Canonical files with a missing required directory are repaired, not reported current.
+rm -rf "${CONF_DIR}/security/enforcement.d"
+_repair_vhost_security_modes > "${TEST_TMP}/repair-missing-directory.out"
+[[ -d "${CONF_DIR}/security/enforcement.d" ]] || fail 'missing enforcement directory was not recreated'
+assert_eq 4 "$(grep -Fc 'reload nginx' "$FAKE_SYSTEMCTL_LOG")" \
+    'missing-directory repair reload count'
+
 cat > "${CONF_DIR}/vhost/site.example.com.conf" <<'EOF'
 server {
     listen 80;
@@ -180,6 +204,88 @@ unset FAKE_NGINX_FAIL_ON
 assert_line 'site.example.com api;' "${VHOST_SECURITY_DIR}/site.example.com.conf" 'rolled-back mode'
 ROLLBACK_BACKUP=$(find "$LNMP_BACKUP_ROOT" -type f -name status -exec grep -l '^rolled-back$' {} + | tail -n 1)
 [[ -n "$ROLLBACK_BACKUP" ]] || fail 'rolled-back mode status missing'
+
+# TERM after the policy rename restores the prior selector and verifies Nginx.
+cp "${VHOST_SECURITY_DIR}/site.example.com.conf" "${TEST_TMP}/mode-signal.before"
+MODE_SIGNAL_ROOT="${TEST_TMP}/mode-signal-backups"
+set +e
+env REPO_DIR="$REPO_DIR" PATH="${SIGNAL_BIN}:$PATH" \
+    LNMP_BACKUP_ROOT="$MODE_SIGNAL_ROOT" \
+    FAKE_MV_SIGNAL=TERM \
+    FAKE_MV_SIGNAL_DEST="${VHOST_SECURITY_DIR}/site.example.com.conf" \
+    FAKE_MV_SIGNAL_MARKER="${TEST_TMP}/mode-signal.marker" \
+    bash -c '
+        set -euo pipefail
+        source "$REPO_DIR/lib/common.sh"
+        source "$REPO_DIR/lib/vhost_security.sh"
+        vhost_security_set site.example.com unmanaged
+    ' > "${TEST_TMP}/mode-signal.out" 2> "${TEST_TMP}/mode-signal.err"
+rc=$?
+set -e
+assert_eq 143 "$rc" 'TERM-interrupted mode update exit code'
+cmp -s "${TEST_TMP}/mode-signal.before" "${VHOST_SECURITY_DIR}/site.example.com.conf" \
+    || fail 'TERM-interrupted mode update was not restored'
+MODE_SIGNAL_STATUS=$(find "$MODE_SIGNAL_ROOT" -type f -name status -print -quit)
+[[ -n "$MODE_SIGNAL_STATUS" ]] || fail 'TERM-interrupted mode status missing'
+assert_eq rolled-back "$(cat "$MODE_SIGNAL_STATUS")" 'TERM-interrupted mode status'
+
+# INT after the alias-selector rename restores the protected policy snapshot.
+SYNC_SIGNAL_BACKUP="${TEST_TMP}/sync-signal-backup"
+cp "${VHOST_SECURITY_DIR}/site.example.com.conf" "${TEST_TMP}/sync-signal.before"
+set +e
+env REPO_DIR="$REPO_DIR" PATH="${SIGNAL_BIN}:$PATH" \
+    FAKE_MV_SIGNAL=INT \
+    FAKE_MV_SIGNAL_DEST="${VHOST_SECURITY_DIR}/site.example.com.conf" \
+    FAKE_MV_SIGNAL_MARKER="${TEST_TMP}/sync-signal.marker" \
+    bash -c '
+        set -euo pipefail
+        source "$REPO_DIR/lib/common.sh"
+        source "$REPO_DIR/lib/vhost_security.sh"
+        vhost_security_sync_names site.example.com "'"$SYNC_SIGNAL_BACKUP"'" \
+            site.example.com interrupted.site.example.com
+    ' > "${TEST_TMP}/sync-signal.out" 2> "${TEST_TMP}/sync-signal.err"
+rc=$?
+set -e
+assert_eq 130 "$rc" 'INT-interrupted alias sync exit code'
+cmp -s "${TEST_TMP}/sync-signal.before" "${VHOST_SECURITY_DIR}/site.example.com.conf" \
+    || fail 'INT-interrupted alias sync was not restored'
+assert_eq rolled-back "$(cat "${SYNC_SIGNAL_BACKUP}/vhost-security/status")" \
+    'INT-interrupted alias sync status'
+
+# Successful alias synchronization records its own completed transaction.
+cat > "${VHOST_SECURITY_DIR}/sync.example.com.conf" <<'EOF'
+sync.example.com managed;
+EOF
+SYNC_SUCCESS_BACKUP="${TEST_TMP}/sync-success-backup"
+if ! vhost_security_sync_names sync.example.com "$SYNC_SUCCESS_BACKUP" \
+        sync.example.com alias.sync.example.com; then
+    fail 'alias synchronization transaction failed'
+fi
+assert_line 'alias.sync.example.com managed;' \
+    "${VHOST_SECURITY_DIR}/sync.example.com.conf" 'synchronized alias'
+assert_eq completed "$(cat "${SYNC_SUCCESS_BACKUP}/vhost-security/status")" \
+    'alias synchronization status'
+rm -f "${VHOST_SECURITY_DIR}/sync.example.com.conf"
+
+# A failed rollback is distinguished from a successfully restored transaction.
+ROLLBACK_FAILED_ROOT="${TEST_TMP}/mode-rollback-failed-backups"
+set +e
+env REPO_DIR="$REPO_DIR" LNMP_BACKUP_ROOT="$ROLLBACK_FAILED_ROOT" \
+    FAKE_RELOAD_FAIL=1 \
+    bash -c '
+        set -euo pipefail
+        source "$REPO_DIR/lib/common.sh"
+        source "$REPO_DIR/lib/vhost_security.sh"
+        vhost_security_set site.example.com unmanaged
+    ' > "${TEST_TMP}/mode-rollback-failed.out" 2> "${TEST_TMP}/mode-rollback-failed.err"
+rc=$?
+set -e
+[[ "$rc" -ne 0 ]] || fail 'mode update with failed reload unexpectedly succeeded'
+ROLLBACK_FAILED_STATUS=$(find "$ROLLBACK_FAILED_ROOT" -type f -name status -print -quit)
+[[ -n "$ROLLBACK_FAILED_STATUS" ]] || fail 'rollback-failed mode status missing'
+assert_eq rollback-failed "$(cat "$ROLLBACK_FAILED_STATUS")" 'failed mode rollback status'
+cmp -s "${TEST_TMP}/mode-signal.before" "${VHOST_SECURITY_DIR}/site.example.com.conf" \
+    || fail 'failed health verification did not restore mode bytes'
 
 REWRITE_DIR="${TEST_TMP}/rewrite"
 WEBROOT_BASE="${TEST_TMP}/www"
@@ -268,5 +374,44 @@ unset FAKE_NGINX_FAIL_ON
 cmp -s "${TEST_TMP}/repair-rollback.before" "${ROLLBACK_CONF}/nginx.conf" \
     || fail 'repair rollback did not restore nginx.conf'
 [[ ! -e "${ROLLBACK_CONF}/security/vhost_security.conf" ]] || fail 'repair rollback retained new map'
+
+# TERM between the nginx.conf and selector-map renames restores both absence
+# states, removes transaction-created directories, and verifies active Nginx.
+SIGNAL_REPAIR_CONF="${TEST_TMP}/repair-signal/conf"
+SIGNAL_REPAIR_ROOT="${TEST_TMP}/repair-signal/backups"
+mkdir -p "$SIGNAL_REPAIR_CONF"
+cat > "${SIGNAL_REPAIR_CONF}/nginx.conf" <<'EOF'
+http {
+    include vhost/*.conf;
+}
+EOF
+cp "${SIGNAL_REPAIR_CONF}/nginx.conf" "${TEST_TMP}/repair-signal.before"
+set +e
+env REPO_DIR="$REPO_DIR" PATH="${SIGNAL_BIN}:$PATH" \
+    LNMP_NGINX_CONF_DIR="$SIGNAL_REPAIR_CONF" \
+    VHOST_SECURITY_DIR="${SIGNAL_REPAIR_CONF}/security/vhost_modes.d" \
+    LNMP_BACKUP_ROOT="$SIGNAL_REPAIR_ROOT" \
+    FAKE_MV_SIGNAL=TERM \
+    FAKE_MV_SIGNAL_DEST="${SIGNAL_REPAIR_CONF}/nginx.conf" \
+    FAKE_MV_SIGNAL_MARKER="${TEST_TMP}/repair-signal.marker" \
+    bash -c '
+        set -euo pipefail
+        source "$REPO_DIR/lib/common.sh"
+        source "$REPO_DIR/lib/vhost_security.sh"
+        _repair_vhost_security_modes
+    ' > "${TEST_TMP}/repair-signal.out" 2> "${TEST_TMP}/repair-signal.err"
+rc=$?
+set -e
+assert_eq 143 "$rc" 'TERM-interrupted selector repair exit code'
+cmp -s "${TEST_TMP}/repair-signal.before" "${SIGNAL_REPAIR_CONF}/nginx.conf" \
+    || fail 'TERM-interrupted selector repair did not restore nginx.conf'
+[[ ! -e "${SIGNAL_REPAIR_CONF}/security/vhost_security.conf" ]] \
+    || fail 'TERM-interrupted selector repair retained its map'
+[[ ! -e "${SIGNAL_REPAIR_CONF}/security" ]] \
+    || fail 'TERM-interrupted selector repair retained created directories'
+SIGNAL_REPAIR_STATUS=$(find "$SIGNAL_REPAIR_ROOT" -type f -name status -print -quit)
+[[ -n "$SIGNAL_REPAIR_STATUS" ]] || fail 'TERM-interrupted selector repair status missing'
+assert_eq rolled-back "$(cat "$SIGNAL_REPAIR_STATUS")" \
+    'TERM-interrupted selector repair status'
 
 echo 'vhost security behavior tests passed'

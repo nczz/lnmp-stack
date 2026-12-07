@@ -365,7 +365,7 @@ PY
 }
 
 cloudflare_aop_set() (
-    local action="$1" domain="$2" ca_source="${3:-}" vhost ca_target temp=''
+    local action="$1" domain="$2" ca_source="${3:-}" vhost ca_target temp='' ca_snapshot=''
     local backup_dir='' vhost_backup ca_backup=ABSENT mutation=0 committed=0
     validate_domain "$domain" || return "$EX_USAGE"
     vhost="${CLOUDFLARE_VHOST_DIR}/${domain}.conf"
@@ -375,7 +375,6 @@ cloudflare_aop_set() (
     case "$action" in
         enable)
             validate_abs_path "AOP CA" "$ca_source"
-            cloudflare_validate_aop_ca "$ca_source" || return $?
             [[ ! -e "$ca_target" ]] || {
                 printf 'Managed AOP CA already exists for %s; disable before replacing it.\n' "$domain" >&2
                 return "$EX_USAGE"
@@ -412,6 +411,16 @@ cloudflare_aop_set() (
     chmod 0700 "$backup_dir"
     printf 'pending\n' > "${backup_dir}/status"
     chmod 0600 "${backup_dir}/status"
+    if [[ "$action" = enable ]]; then
+        ca_snapshot="${backup_dir}/input-ca.pem"
+        if ! snapshot_owned_file "AOP CA" "$ca_source" "$ca_snapshot" \
+                || ! cloudflare_validate_aop_ca "$ca_snapshot"; then
+            printf 'failed\n' > "${backup_dir}/status"
+            rm -f -- "$temp"
+            return "$EX_USAGE"
+        fi
+        ca_source="$ca_snapshot"
+    fi
     vhost_backup="${backup_dir}/$(basename "$vhost")"
     if ! cp -p -- "$vhost" "$vhost_backup"; then
         printf 'failed\n' > "${backup_dir}/status"
@@ -456,284 +465,220 @@ cloudflare_aop_set() (
     committed=1
     printf 'Cloudflare AOP %sd for %s.\nBackup: %s\n' "$action" "$domain" "$backup_dir"
 )
+_cloudflare_restore_orphan_aop() {
+    local ca_target="$1" ca_backup="$2" backup_dir="$3"
+    if cp -p -- "$ca_backup" "$ca_target" \
+            && "$CLOUDFLARE_NGINX_BIN" -t >/dev/null 2>&1 \
+            && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet nginx; then
+        printf 'rolled-back\n' > "${backup_dir}/status"
+        printf 'Cloudflare orphan AOP cleanup rolled back. Backup: %s\n' "$backup_dir" >&2
+        return 0
+    fi
+    printf 'rollback-failed\n' > "${backup_dir}/status"
+    printf 'Cloudflare orphan AOP cleanup rollback failed. Backup: %s\n' "$backup_dir" >&2
+    return 1
+}
 
+cloudflare_aop_cleanup_orphan() (
+    local domain="$1" vhost ca_target dump backup_dir ca_backup mutation=0 committed=0 rc state mode
+    local state_dir="${CLOUDFLARE_PROXY_STATE_DIR:-/var/lib/lnmp/cloudflare-proxy}"
+    local -a states=()
+    validate_domain "$domain" || return "$EX_USAGE"
+    vhost="${CLOUDFLARE_VHOST_DIR}/${domain}.conf"
+    ca_target="${CLOUDFLARE_AOP_DIR}/${domain}.ca.pem"
+    [[ ! -L "$CLOUDFLARE_AOP_DIR" \
+        && -f "$ca_target" && ! -L "$ca_target" ]] || return "$EX_UNAVAILABLE"
+    if [[ -e "$vhost" || -L "$vhost" ]]; then
+        [[ -f "$vhost" && ! -L "$vhost" ]] || return "$EX_USAGE"
+        if grep -Fq 'LNMP CLOUDFLARE AOP' "$vhost"; then
+            printf 'Managed AOP is still active for %s; use cloudflare aop disable.\n' \
+                "$domain" >&2
+            return "$EX_USAGE"
+        fi
+    fi
+    if [[ -e "$state_dir" || -L "$state_dir" ]]; then
+        [[ -d "$state_dir" && ! -L "$state_dir" && -O "$state_dir" ]] \
+            || return "$EX_USAGE"
+        if ! mode=$(stat -c '%a' "$state_dir" 2>/dev/null); then
+            mode=$(stat -f '%Lp' "$state_dir" 2>/dev/null) || return "$EX_USAGE"
+        fi
+        [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return "$EX_USAGE"
+        (( (8#$mode & 077) == 0 )) || return "$EX_USAGE"
+        shopt -s nullglob
+        states=("${state_dir}"/*.listener)
+        for state in "${states[@]}"; do
+            [[ -f "$state" && ! -L "$state" ]] || return "$EX_USAGE"
+        done
+        if [[ -f "$vhost" ]]; then
+            if _cloudflare_aop_required_by_proxy "$domain" "$vhost"; then
+                printf 'Disable proxy-only for %s before cleaning its AOP CA.\n' \
+                    "$domain" >&2
+                return "$EX_USAGE"
+            else
+                rc=$?
+                (( rc == 1 )) || return "$rc"
+            fi
+        elif (( ${#states[@]} != 0 )); then
+            printf 'Proxy-only listener state exists; restore the vhost or disable proxy-only first.\n' >&2
+            return "$EX_USAGE"
+        fi
+    fi
+    "$CLOUDFLARE_SYSTEMCTL" is-active --quiet nginx || return "$EX_UNAVAILABLE"
+    "$CLOUDFLARE_NGINX_BIN" -t >/dev/null 2>&1 || return 1
+    dump=$(mktemp) || return 1
+    timeout --signal=TERM --kill-after=5s 30s "$CLOUDFLARE_NGINX_BIN" -T \
+        > "$dump" 2>&1 || {
+        rm -f -- "$dump"
+        return "$EX_TEMPFAIL"
+    }
+    if grep -Fq -- "$ca_target" "$dump"; then
+        rm -f -- "$dump"
+        printf 'Active Nginx configuration still references %s; refusing cleanup.\n' \
+            "$ca_target" >&2
+        return "$EX_USAGE"
+    fi
+    rm -f -- "$dump"
+    install -d -m 0700 "$CLOUDFLARE_BACKUP_ROOT" || return 1
+    backup_dir=$(mktemp -d "${CLOUDFLARE_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-cloudflare-aop-cleanup-XXXXXX") \
+        || return 1
+    chmod 0700 "$backup_dir"
+    printf 'pending\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    ca_backup="${backup_dir}/$(basename "$ca_target")"
+    cp -p -- "$ca_target" "$ca_backup" || return 1
+    # shellcheck disable=SC2329  # Invoked indirectly by EXIT.
+    _cloudflare_aop_cleanup_exit() {
+        local exit_code=$?
+        trap - EXIT INT TERM
+        if (( mutation != 0 && committed == 0 )); then
+            _cloudflare_restore_orphan_aop "$ca_target" "$ca_backup" "$backup_dir" \
+                || exit_code=$EX_TEMPFAIL
+        fi
+        exit "$exit_code"
+    }
+    trap _cloudflare_aop_cleanup_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    mutation=1
+    rm -f -- "$ca_target" \
+        && "$CLOUDFLARE_NGINX_BIN" -t >/dev/null 2>&1 \
+        && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet nginx \
+        || return "$EX_TEMPFAIL"
+    printf 'completed\n' > "${backup_dir}/status"
+    committed=1
+    printf 'Orphan Cloudflare AOP CA removed for %s.\nBackup: %s\n' "$domain" "$backup_dir"
+)
 CLOUDFLARE_EDGE_SYNC_BIN="${CLOUDFLARE_EDGE_SYNC_BIN:-/usr/local/bin/crowdsec-cloudflare-worker-bouncer}"
 CLOUDFLARE_EDGE_SYNC_CONFIG="${CLOUDFLARE_EDGE_SYNC_CONFIG:-/etc/crowdsec/bouncers/crowdsec-cloudflare-worker-bouncer.yaml}"
 CLOUDFLARE_EDGE_SYNC_SERVICE="${CLOUDFLARE_EDGE_SYNC_SERVICE:-/etc/systemd/system/crowdsec-cloudflare-worker-bouncer.service}"
 CLOUDFLARE_EDGE_SYNC_STATE="${CLOUDFLARE_EDGE_SYNC_STATE:-/var/lib/crowdsec-cloudflare-worker-bouncer}"
 
-cloudflare_edge_sync_validate_config() {
-    local source="$1"
-    validate_private_file "Cloudflare Worker bouncer config" "$source" || return $?
-    python3 - "$source" <<'PY' >/dev/null 2>&1 || {
-import collections, ipaddress, pathlib, re, sys, urllib.parse
-
-text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-if "$" in text or "\t" in text:
-    raise SystemExit(1)
-
-def scalar(raw):
-    value = raw.strip()
-    if not value or value.startswith("#"):
-        return ""
-    if value[0] in ("'", '"'):
-        quote = value[0]
-        end = value.find(quote, 1)
-        if end < 0 or value[end + 1:].strip().lstrip("#"):
-            raise ValueError("unsupported quoted scalar")
-        return value[1:end]
-    return value.split(" #", 1)[0].strip()
-
-expected_sensitive = {
-    "lapi_key": ("crowdsec_config", "lapi_key"),
-    "lapi_url": ("crowdsec_config", "lapi_url"),
-    "insecure_skip_verify": ("crowdsec_config", "insecure_skip_verify"),
-    "log_level": ("log_level",),
-    "log_mode": ("log_mode",),
-}
-paths = set()
-values = {}
-counts = collections.Counter()
-stack = []
-for raw in text.splitlines():
-    if not raw.strip() or raw.lstrip().startswith("#"):
-        continue
-    indent = len(raw) - len(raw.lstrip(" "))
-    content = raw.lstrip(" ")
-    if content.startswith("- "):
-        content = content[2:].lstrip()
-    match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_-]*):(?:\s*(.*))?", content)
-    if not match:
-        continue
-    key, raw_value = match.group(1), match.group(2) or ""
-    while stack and indent <= stack[-1][0]:
-        stack.pop()
-    path = tuple(item[1] for item in stack) + (key,)
-    paths.add(path)
-    counts[path] += 1
-    if key in expected_sensitive:
-        if path != expected_sensitive[key] or counts[path] != 1:
-            raise SystemExit(1)
-    value = scalar(raw_value)
-    if value:
-        values[path] = value
-    else:
-        stack.append((indent, key))
-
-required_containers = {
-    ("crowdsec_config",),
-    ("cloudflare_config",),
-    ("cloudflare_config", "accounts"),
-}
-required_values = {
-    ("crowdsec_config", "lapi_key"),
-    ("crowdsec_config", "lapi_url"),
-    ("cloudflare_config", "accounts", "id"),
-    ("cloudflare_config", "accounts", "zones", "zone_id"),
-    ("cloudflare_config", "accounts", "token"),
-}
-valid = required_containers <= paths
-valid = valid and all(values.get(path) for path in required_values)
-valid = valid and counts[("crowdsec_config",)] == 1
-valid = valid and counts[("cloudflare_config",)] == 1
-valid = valid and counts[("cloudflare_config", "accounts")] == 1
-skip_verify = values.get(("crowdsec_config", "insecure_skip_verify"), "false")
-valid = valid and skip_verify.lower() != "true"
-level = values.get(("log_level",), "info").lower()
-mode = values.get(("log_mode",), "stdout").lower()
-valid = valid and level in ("trace", "debug", "info") and mode == "stdout"
-url = urllib.parse.urlsplit(values.get(("crowdsec_config", "lapi_url"), ""))
-valid = valid and url.scheme in ("http", "https") and bool(url.hostname)
-valid = valid and not url.username and not url.password and not url.query and not url.fragment
-if url.scheme == "http":
-    try:
-        address = ipaddress.ip_address(url.hostname or "")
-        valid = valid and (address.is_private or address.is_loopback)
-    except ValueError:
-        valid = False
-raise SystemExit(0 if valid else 1)
-PY
-        printf 'Cloudflare Worker bouncer config is incomplete, unsafe, or uses incompatible logging.\n' >&2
-        return "$EX_USAGE"
-    }
-}
-
-_cloudflare_edge_sync_remove() {
-    timeout --signal=TERM --kill-after=5s 30s \
-        "$CLOUDFLARE_SYSTEMCTL" stop crowdsec-cloudflare-worker-bouncer \
-        >/dev/null 2>&1 || true
-    "$CLOUDFLARE_SYSTEMCTL" disable crowdsec-cloudflare-worker-bouncer >/dev/null 2>&1 || true
-    rm -f -- "$CLOUDFLARE_EDGE_SYNC_BIN" "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
-        "$CLOUDFLARE_EDGE_SYNC_SERVICE"
-    rm -rf -- "$CLOUDFLARE_EDGE_SYNC_STATE"
-    "$CLOUDFLARE_SYSTEMCTL" daemon-reload >/dev/null 2>&1 || true
-}
-
-_cloudflare_edge_sync_remote_cleanup() {
-    timeout --signal=TERM --kill-after=5s 30s \
-        "$CLOUDFLARE_SYSTEMCTL" stop crowdsec-cloudflare-worker-bouncer \
-        >/dev/null 2>&1 || true
-    timeout --signal=TERM --kill-after=5s 90s "$CLOUDFLARE_EDGE_SYNC_BIN" \
-        -d -c "$CLOUDFLARE_EDGE_SYNC_CONFIG" </dev/null >/dev/null 2>&1
-}
-
-_cloudflare_edge_sync_record_cleanup_failure() {
-    local backup_dir
-    install -d -m 0700 "$CLOUDFLARE_BACKUP_ROOT" || return 1
-    backup_dir=$(mktemp -d "${CLOUDFLARE_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-cloudflare-edge-cleanup-XXXXXX") \
-        || return 1
-    chmod 0700 "$backup_dir"
-    cp -p -- "$CLOUDFLARE_EDGE_SYNC_CONFIG" "${backup_dir}/worker.yaml" || return 1
-    printf '%s\n' \
-        "$CLOUDFLARE_EDGE_SYNC_BIN" \
-        "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
-        "$CLOUDFLARE_EDGE_SYNC_SERVICE" > "${backup_dir}/managed-paths"
-    printf 'remote-cleanup-failed\n' > "${backup_dir}/status"
-    chmod 0600 "${backup_dir}/worker.yaml" "${backup_dir}/managed-paths" \
-        "${backup_dir}/status"
-    printf 'Cloudflare remote cleanup failed; local recovery files retained. Backup: %s\n' \
-        "$backup_dir" >&2
-}
-
-CLOUDFLARE_JOURNALCTL_BIN="${CLOUDFLARE_JOURNALCTL_BIN:-journalctl}"
-
-_cloudflare_edge_sync_wait_ready() {
-    local invocation_id="$1" attempt logs current_invocation
-    command -v "$CLOUDFLARE_JOURNALCTL_BIN" >/dev/null 2>&1 || return "$EX_UNAVAILABLE"
-    [[ "$invocation_id" =~ ^[0-9a-fA-F]{32}$ ]] || return "$EX_TEMPFAIL"
-    for (( attempt = 0; attempt < 30; attempt++ )); do
-        "$CLOUDFLARE_SYSTEMCTL" is-active --quiet crowdsec-cloudflare-worker-bouncer \
-            || return "$EX_TEMPFAIL"
-        logs=$("$CLOUDFLARE_JOURNALCTL_BIN" \
-            "_SYSTEMD_INVOCATION_ID=${invocation_id}" --no-pager --output cat 2>/dev/null) \
-            || return "$EX_TEMPFAIL"
-        if grep -Fq 'Successfully deployed infra for all accounts' <<< "$logs"; then
-            current_invocation=$("$CLOUDFLARE_SYSTEMCTL" show --property InvocationID \
-                --value crowdsec-cloudflare-worker-bouncer) || return "$EX_TEMPFAIL"
-            [[ "$current_invocation" = "$invocation_id" ]] \
-                && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet crowdsec-cloudflare-worker-bouncer \
-                && return 0
-            return "$EX_TEMPFAIL"
-        fi
-        sleep 2
-    done
-    printf 'Cloudflare Worker bouncer did not finish initialization within 60 seconds.\n' >&2
-    return "$EX_TEMPFAIL"
-}
-
-cloudflare_edge_sync_install() (
-    local config_source="$1" arch url sha archive='' temp='' release_dir committed=0 mutation=0
-    local config_dir service_temp='' invocation_id remote_mutation=0 cleanup_ok=1
-    cloudflare_edge_sync_validate_config "$config_source" || return $?
-    [[ -f "$CLOUDFLARE_REAL_IP_FILE" && ! -L "$CLOUDFLARE_REAL_IP_FILE" ]] || {
-        printf 'Install Cloudflare real-IP reconciliation before edge sync.\n' >&2
+cloudflare_edge_sync_cleanup() (
+    local backup_dir='' mode remote_removed=0 committed=0
+    local was_active=0 was_enabled=0 service_mutated=0 rollback_failed=0
+    local unit=crowdsec-cloudflare-worker-bouncer
+    [[ -f "$CLOUDFLARE_EDGE_SYNC_BIN" && ! -L "$CLOUDFLARE_EDGE_SYNC_BIN" \
+        && -x "$CLOUDFLARE_EDGE_SYNC_BIN" && -O "$CLOUDFLARE_EDGE_SYNC_BIN" ]] \
+        || {
+        printf 'Legacy edge-sync binary is unavailable; remote cleanup cannot be proved.\n' >&2
         return "$EX_UNAVAILABLE"
     }
-    for path in "$CLOUDFLARE_EDGE_SYNC_BIN" "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
-            "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local" "$CLOUDFLARE_EDGE_SYNC_SERVICE" \
-            "$CLOUDFLARE_EDGE_SYNC_STATE"; do
-        [[ ! -e "$path" && ! -L "$path" ]] || {
-            printf 'Cloudflare edge-sync managed target already exists: %s\n' "$path" >&2
-            return "$EX_USAGE"
-        }
-    done
-    read_installed_version CROWDSEC_CLOUDFLARE_WORKER >/dev/null 2>&1 && {
-        printf 'Cloudflare edge-sync version state already exists; refusing unmanaged adoption.\n' >&2
+    validate_private_file "legacy edge-sync config" "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
+        || return $?
+    [[ ! -e "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local" \
+        && ! -L "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local" ]] || {
+        printf 'Remove the unsupported edge-sync .local overlay before cleanup.\n' >&2
         return "$EX_USAGE"
     }
-    arch=$(uname -m)
-    case "$arch" in
-        x86_64) url="$CROWDSEC_CLOUDFLARE_WORKER_AMD64_URL"; sha="$CROWDSEC_CLOUDFLARE_WORKER_AMD64_SHA256" ;;
-        aarch64|arm64) url="$CROWDSEC_CLOUDFLARE_WORKER_ARM64_URL"; sha="$CROWDSEC_CLOUDFLARE_WORKER_ARM64_SHA256" ;;
-        *) printf 'Unsupported Cloudflare Worker bouncer architecture: %s\n' "$arch" >&2; return "$EX_UNAVAILABLE" ;;
-    esac
-    archive="${cur_dir}/src/$(basename "$url")"
-    # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
-    _cloudflare_edge_sync_exit() {
-        local rc=$?
-        trap - EXIT INT TERM
-        [[ -z "$temp" ]] || rm -rf -- "$temp"
-        rm -f -- "$archive" "${archive}.part" "${service_temp:-}"
-        if (( mutation != 0 && committed == 0 )); then
-            if (( remote_mutation != 0 )); then
-                _cloudflare_edge_sync_remote_cleanup || cleanup_ok=0
-            fi
-            if (( cleanup_ok != 0 )); then
-                _cloudflare_edge_sync_remove
-                remove_installed_version CROWDSEC_CLOUDFLARE_WORKER >/dev/null 2>&1 || true
+    if ! mode=$(stat -c '%a' "$CLOUDFLARE_EDGE_SYNC_BIN" 2>/dev/null); then
+        mode=$(stat -f '%Lp' "$CLOUDFLARE_EDGE_SYNC_BIN" 2>/dev/null) \
+            || return "$EX_USAGE"
+    fi
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] && (( (8#$mode & 022) == 0 )) \
+        || return "$EX_USAGE"
+    if [[ -e "$CLOUDFLARE_EDGE_SYNC_SERVICE" || -L "$CLOUDFLARE_EDGE_SYNC_SERVICE" ]]; then
+        [[ -f "$CLOUDFLARE_EDGE_SYNC_SERVICE" \
+            && ! -L "$CLOUDFLARE_EDGE_SYNC_SERVICE" ]] || return "$EX_USAGE"
+    fi
+    if [[ -e "$CLOUDFLARE_EDGE_SYNC_STATE" || -L "$CLOUDFLARE_EDGE_SYNC_STATE" ]]; then
+        [[ -d "$CLOUDFLARE_EDGE_SYNC_STATE" \
+            && ! -L "$CLOUDFLARE_EDGE_SYNC_STATE" \
+            && -O "$CLOUDFLARE_EDGE_SYNC_STATE" ]] || return "$EX_USAGE"
+    fi
+    install -d -m 0700 "$CLOUDFLARE_BACKUP_ROOT" || return 1
+    backup_dir=$(mktemp -d "${CLOUDFLARE_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-edge-sync-retirement-XXXXXX") \
+        || return 1
+    chmod 0700 "$backup_dir"
+    printf 'pending\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf '%s\n' "$CLOUDFLARE_EDGE_SYNC_BIN" "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
+        "$CLOUDFLARE_EDGE_SYNC_SERVICE" "$CLOUDFLARE_EDGE_SYNC_STATE" \
+        > "${backup_dir}/managed-paths"
+    chmod 0600 "${backup_dir}/managed-paths"
+    # shellcheck disable=SC2329  # Invoked indirectly by EXIT.
+    _cloudflare_edge_sync_cleanup_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        if (( committed == 0 )); then
+            if (( remote_removed == 0 && service_mutated != 0 )); then
+                if (( was_enabled != 0 )); then
+                    "$CLOUDFLARE_SYSTEMCTL" enable "$unit" >/dev/null 2>&1 \
+                        || rollback_failed=1
+                fi
+                if (( was_active != 0 )); then
+                    "$CLOUDFLARE_SYSTEMCTL" start "$unit" >/dev/null 2>&1 \
+                        && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet "$unit" \
+                        || rollback_failed=1
+                fi
+                if (( rollback_failed == 0 )); then
+                    printf 'remote-cleanup-unknown-rolled-back\n' > "${backup_dir}/status"
+                else
+                    printf 'rollback-failed\n' > "${backup_dir}/status"
+                    exit_code=$EX_TEMPFAIL
+                fi
+            elif (( remote_removed != 0 )); then
+                printf 'local-cleanup-failed\n' > "${backup_dir}/status"
             else
-                "$CLOUDFLARE_SYSTEMCTL" disable crowdsec-cloudflare-worker-bouncer \
-                    >/dev/null 2>&1 || true
-                _cloudflare_edge_sync_record_cleanup_failure || true
-                rc=$EX_TEMPFAIL
+                printf 'failed\n' > "${backup_dir}/status"
             fi
+            chmod 0600 "${backup_dir}/status"
+            printf 'Legacy edge-sync cleanup incomplete; local recovery files retained where possible. Backup: %s\n' \
+                "$backup_dir" >&2
         fi
-        exit "$rc"
+        exit "$exit_code"
     }
-    trap _cloudflare_edge_sync_exit EXIT
+    trap _cloudflare_edge_sync_cleanup_exit EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    download_src "CrowdSec Cloudflare Worker bouncer ${CROWDSEC_CLOUDFLARE_WORKER_VER}" \
-        "$url" "$sha" || return $?
-    temp=$(mktemp -d) || return 1
-    tar -xzf "$archive" -C "$temp" || return 1
-    release_dir="${temp}/crowdsec-cloudflare-worker-bouncer-v${CROWDSEC_CLOUDFLARE_WORKER_VER}"
-    [[ -x "${release_dir}/crowdsec-cloudflare-worker-bouncer" ]] || return "$EX_UNAVAILABLE"
-    mutation=1
-    config_dir=$(dirname "$CLOUDFLARE_EDGE_SYNC_CONFIG")
-    install -d -m 0755 "$(dirname "$CLOUDFLARE_EDGE_SYNC_BIN")" \
-        "$(dirname "$CLOUDFLARE_EDGE_SYNC_SERVICE")" || return 1
-    install -d -m 0750 "$config_dir" "$CLOUDFLARE_EDGE_SYNC_STATE" || return 1
-    install -m 0755 "${release_dir}/crowdsec-cloudflare-worker-bouncer" \
-        "$CLOUDFLARE_EDGE_SYNC_BIN" || return 1
-    install -m 0600 "$config_source" "$CLOUDFLARE_EDGE_SYNC_CONFIG" || return 1
-    [[ ! -e "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local" \
-        && ! -L "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local" ]] || return "$EX_USAGE"
-    timeout --signal=TERM --kill-after=5s 30s "$CLOUDFLARE_EDGE_SYNC_BIN" \
-        -t -c "$CLOUDFLARE_EDGE_SYNC_CONFIG" </dev/null >/dev/null 2>&1 \
-        || return "$EX_UNAVAILABLE"
-    service_temp=$(mktemp) || return 1
-    sed -e "s|{{BINARY}}|${CLOUDFLARE_EDGE_SYNC_BIN}|g" \
-        -e "s|{{CONFIG}}|${CLOUDFLARE_EDGE_SYNC_CONFIG}|g" \
-        -e "s|{{STATE_DIR}}|${CLOUDFLARE_EDGE_SYNC_STATE}|g" \
-        "${cur_dir}/conf/cloudflare/crowdsec-cloudflare-worker.service" > "$service_temp" \
-        || return 1
-    install -m 0644 "$service_temp" "$CLOUDFLARE_EDGE_SYNC_SERVICE" || return 1
-    rm -f -- "$service_temp"
-    service_temp=''
-    "$CLOUDFLARE_SYSTEMCTL" daemon-reload \
-        && "$CLOUDFLARE_SYSTEMCTL" enable crowdsec-cloudflare-worker-bouncer \
-        || return "$EX_TEMPFAIL"
-    remote_mutation=1
-    "$CLOUDFLARE_SYSTEMCTL" restart crowdsec-cloudflare-worker-bouncer \
-        || return "$EX_TEMPFAIL"
-    invocation_id=$("$CLOUDFLARE_SYSTEMCTL" show --property InvocationID --value \
-        crowdsec-cloudflare-worker-bouncer) || return "$EX_TEMPFAIL"
-    _cloudflare_edge_sync_wait_ready "$invocation_id" || return "$EX_TEMPFAIL"
-    record_installed_version CROWDSEC_CLOUDFLARE_WORKER \
-        "$CROWDSEC_CLOUDFLARE_WORKER_VER" || return 1
+    if "$CLOUDFLARE_SYSTEMCTL" is-active --quiet "$unit"; then was_active=1; fi
+    if "$CLOUDFLARE_SYSTEMCTL" is-enabled --quiet "$unit"; then was_enabled=1; fi
+    service_mutated=1
+    if (( was_active != 0 )); then
+        "$CLOUDFLARE_SYSTEMCTL" stop "$unit" || return "$EX_TEMPFAIL"
+        "$CLOUDFLARE_SYSTEMCTL" is-active --quiet "$unit" \
+            && return "$EX_TEMPFAIL"
+    fi
+    if (( was_enabled != 0 )); then
+        "$CLOUDFLARE_SYSTEMCTL" disable "$unit" >/dev/null 2>&1 \
+            || return "$EX_TEMPFAIL"
+    fi
+    timeout --signal=TERM --kill-after=5s 90s "$CLOUDFLARE_EDGE_SYNC_BIN" \
+        -d -c "$CLOUDFLARE_EDGE_SYNC_CONFIG" </dev/null \
+        >/dev/null 2>&1 || return "$EX_TEMPFAIL"
+    remote_removed=1
+    printf 'remote-removed\n' > "${backup_dir}/status"
+    rm -f -- "$CLOUDFLARE_EDGE_SYNC_BIN" "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
+        "$CLOUDFLARE_EDGE_SYNC_SERVICE" || return 1
+    rm -rf -- "$CLOUDFLARE_EDGE_SYNC_STATE" || return 1
+    "$CLOUDFLARE_SYSTEMCTL" daemon-reload || return "$EX_TEMPFAIL"
+    remove_installed_version CROWDSEC_CLOUDFLARE_WORKER || return 1
+    printf 'completed\n' > "${backup_dir}/status"
     committed=1
-    printf 'CrowdSec Cloudflare Worker bouncer %s installed.\n' \
-        "$CROWDSEC_CLOUDFLARE_WORKER_VER"
+    printf 'Legacy Cloudflare edge-sync deployment removed.\nBackup: %s\n' "$backup_dir"
 )
 
-cloudflare_edge_sync_status() {
-    printf 'Cloudflare edge sync: '
-    "$CLOUDFLARE_SYSTEMCTL" is-active crowdsec-cloudflare-worker-bouncer 2>/dev/null \
-        || printf 'unavailable\n'
-}
 
-cloudflare_edge_sync_inspect() {
-    local invocation_id
-    [[ -x "$CLOUDFLARE_EDGE_SYNC_BIN" && -f "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
-        && ! -L "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
-        && ! -e "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local" \
-        && ! -L "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local" ]] || return "$EX_UNAVAILABLE"
-    cloudflare_edge_sync_validate_config "$CLOUDFLARE_EDGE_SYNC_CONFIG" || return $?
-    invocation_id=$("$CLOUDFLARE_SYSTEMCTL" show --property InvocationID --value \
-        crowdsec-cloudflare-worker-bouncer) || return "$EX_UNAVAILABLE"
-    _cloudflare_edge_sync_wait_ready "$invocation_id" || return "$EX_UNAVAILABLE"
-}
 
 CLOUDFLARE_PROXY_STATE_DIR="${CLOUDFLARE_PROXY_STATE_DIR:-/var/lib/lnmp/cloudflare-proxy}"
 CLOUDFLARE_PROXY_RULES_FILE="${CLOUDFLARE_PROXY_RULES_FILE:-/etc/lnmp/cloudflare-proxy.nft}"

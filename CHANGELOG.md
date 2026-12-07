@@ -10,14 +10,24 @@ All notable changes to this project are documented in this file.
   including atomic live and persistent proxy-only refresh, per-vhost
   Authenticated Origin Pulls, and a persistent dedicated-IP nftables mode that
   preserves HTTP-01 and mixed direct workloads.
-- Add the pinned CrowdSec Cloudflare Worker bouncer for shared edge decisions;
-  credentials remain private-file-only, environment/local overlays and hidden
-  readiness logging are rejected, initialization readiness is verified, and
-  failed installs clean remote resources or retain root-only recovery evidence.
+- Keep CrowdSec decisions on the verified local/controller topology instead of
+  automating Worker routes that cannot API-verify fail-open behavior or own
+  HTTP-01 and per-vhost bypass exclusions.
+- Retain a cleanup-only migration for early edge-sync deployments: remote
+  Worker resources are deleted before unsupported local state, while failed
+  remote cleanup preserves private recovery files and status evidence.
 - Preserve pre-edge and untouched existing hosts, inspect the complete active
   Nginx configuration plus effective persisted/live firewall state, reject
   unsafe shared or hostname listeners and LAPI transport, and roll back
   Nginx/firewall mutations on failures or termination.
+- Bind privileged credential and artifact consumption to descriptor-validated
+  snapshots, move build artifacts to a protected root-owned cache with bounded
+  resumable downloads, and make selector, vhost, SSL, CrowdSec Hub, AOP, and
+  firewall changes rollback safely on signals.
+- Preserve dedicated IPv4/IPv6 TLS listeners during certificate reconciliation,
+  restore all Hub-managed configuration and data during rule rollback, expose
+  guarded orphan-AOP recovery, and refuse vhost deletion until managed
+  Cloudflare state is removed.
 
 ## v1.7.40 — 2026-12-04
 

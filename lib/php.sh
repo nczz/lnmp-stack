@@ -344,7 +344,7 @@ _install_composer() {
 
     log_info "Installing Composer ${COMPOSER_VER}..."
     download_src "Composer" "$COMPOSER_URL" "$COMPOSER_SHA256"
-    install -m 0755 "${cur_dir}/src/$(basename "$COMPOSER_URL")" /usr/local/bin/composer
+    install -m 0755 "${LNMP_SOURCE_CACHE_ROOT}/$(basename "$COMPOSER_URL")" /usr/local/bin/composer
     local installed
     installed=$(composer_version || true)
     [[ "$installed" = "$COMPOSER_VER" ]] || die "Composer verification failed: expected ${COMPOSER_VER}, got ${installed:-unknown}"

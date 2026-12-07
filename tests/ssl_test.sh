@@ -36,6 +36,7 @@ WEBROOT="${TEST_TMP}/www/http.example.com"
 ACME_CALL_LOG="${TEST_TMP}/acme-calls"
 DNS_AUTH_MARKER="${TEST_TMP}/dns-auth-ok"
 SYSTEMCTL_BIN="${TEST_TMP}/systemctl"
+SYSTEMCTL_CALL_LOG="${TEST_TMP}/systemctl-calls"
 NGINX_BIN="${TEST_TMP}/nginx"
 mkdir -p "$ACME_HOME/dnsapi" "$SSL_DIR" "$VHOST_DIR" "$WEBROOT"
 for hook in dns_cf dns_aws dns_ali dns_dp; do
@@ -105,6 +106,12 @@ esac
 EOF
 cat > "$SYSTEMCTL_BIN" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SYSTEMCTL_CALL_LOG:-/dev/null}"
+if [[ "${1:-}" = reload && -n "${VHOST_SIGNAL_ON_RELOAD:-}" \
+        && ! -e "${VHOST_SIGNAL_GUARD:-}" ]]; then
+    : > "$VHOST_SIGNAL_GUARD"
+    kill "-${VHOST_SIGNAL_ON_RELOAD}" "$PPID"
+fi
 exit 0
 EOF
 cat > "$NGINX_BIN" <<'EOF'
@@ -112,7 +119,7 @@ cat > "$NGINX_BIN" <<'EOF'
 exit 0
 EOF
 chmod +x "$ACME_HOME/acme.sh" "$SYSTEMCTL_BIN" "$NGINX_BIN"
-export ACME_CALL_LOG DNS_AUTH_MARKER
+export ACME_CALL_LOG DNS_AUTH_MARKER SYSTEMCTL_CALL_LOG
 
 run_ssl() {
     env LNMP_ASSUME_YES=1 \
@@ -360,6 +367,233 @@ openssl x509 -in "${SSL_DIR}/self.example.com/fullchain.pem" -noout -ext subject
     | grep -Fq 'DNS:self.example.com, DNS:www.self.example.com' \
     || fail 'self-signed certificate SANs must include vhost aliases'
 
+for signal_case in 'rewrite TERM' 'append INT' 'policy TERM'; do
+    read -r signal_phase signal_kind <<< "$signal_case"
+    SIGNAL_SSL_DOMAIN="signal-ssl-${signal_phase}.example.com"
+    SIGNAL_SSL_CONF="${VHOST_TEST_DIR}/conf/${SIGNAL_SSL_DOMAIN}.conf"
+    SIGNAL_SSL_MODE="${SECURITY_MODES}/${SIGNAL_SSL_DOMAIN}.conf"
+    SIGNAL_SSL_WEBROOT="${VHOST_TEST_DIR}/www/${SIGNAL_SSL_DOMAIN}"
+    SIGNAL_SSL_BACKUPS="${TEST_TMP}/signal-ssl-${signal_phase}-backups"
+    mkdir -p "$SIGNAL_SSL_WEBROOT"
+    if [[ "$signal_phase" = append ]]; then
+        cat > "$SIGNAL_SSL_CONF" <<EOF
+server {
+    listen 80;
+    server_name ${SIGNAL_SSL_DOMAIN};
+    root ${SIGNAL_SSL_WEBROOT};
+    index index.html;
+}
+EOF
+    else
+        cat > "$SIGNAL_SSL_CONF" <<EOF
+server {
+    listen 80;
+    server_name ${SIGNAL_SSL_DOMAIN};
+    root ${SIGNAL_SSL_WEBROOT};
+    index index.html;
+    return 301 https://\$host\$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name ${SIGNAL_SSL_DOMAIN};
+    ssl_certificate ${SSL_DIR}/self.example.com/fullchain.pem;
+    ssl_certificate_key ${SSL_DIR}/self.example.com/key.pem;
+}
+EOF
+    fi
+    if [[ "$signal_phase" = policy ]]; then
+        printf '%s managed;\n' stale.example.com > "$SIGNAL_SSL_MODE"
+    else
+        printf '%s managed;\n' "$SIGNAL_SSL_DOMAIN" > "$SIGNAL_SSL_MODE"
+    fi
+    cp "$SIGNAL_SSL_CONF" "${SIGNAL_SSL_CONF}.before"
+    cp "$SIGNAL_SSL_MODE" "${SIGNAL_SSL_MODE}.before"
+    : > "$SYSTEMCTL_CALL_LOG"
+    set +e
+    env LNMP_ASSUME_YES=1 FORCE_REDIRECT=y \
+        ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+        LNMP_NGINX_CONF_DIR="$SECURITY_ROOT" VHOST_SECURITY_DIR="$SECURITY_MODES" \
+        NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+        SYSTEMCTL_CALL_LOG="$SYSTEMCTL_CALL_LOG" LNMP_BACKUP_ROOT="$SIGNAL_SSL_BACKUPS" \
+        SSL_SIGNAL_AT_PHASE="$signal_phase" SSL_SIGNAL_KIND="$signal_kind" \
+        SSL_SIGNAL_GUARD="${TEST_TMP}/signal-ssl-${signal_phase}.guard" \
+        bash "${REPO_DIR}/tools/ssl.sh" self "$SIGNAL_SSL_DOMAIN" \
+        >"${TEST_TMP}/signal-ssl-${signal_phase}.out" 2>&1
+    rc=$?
+    set -e
+    if [[ "$signal_kind" = INT ]]; then
+        assert_eq 130 "$rc" "INT during SSL ${signal_phase} exit code"
+    else
+        assert_eq 143 "$rc" "TERM during SSL ${signal_phase} exit code"
+    fi
+    cmp -s "${SIGNAL_SSL_CONF}.before" "$SIGNAL_SSL_CONF" \
+        || fail "signal during SSL ${signal_phase} must restore vhost config"
+    cmp -s "${SIGNAL_SSL_MODE}.before" "$SIGNAL_SSL_MODE" \
+        || fail "signal during SSL ${signal_phase} must restore security mode"
+    assert_line 'is-active --quiet nginx' "$SYSTEMCTL_CALL_LOG" \
+        "SSL ${signal_phase} rollback verifies Nginx health"
+    SIGNAL_SSL_STATUS=$(find "$SIGNAL_SSL_BACKUPS" -name status -type f -print -quit)
+    assert_eq rolled-back "$(cat "$SIGNAL_SSL_STATUS")" \
+        "SSL ${signal_phase} rollback status"
+done
+
+for listener_case in \
+    'ipv4-listener.example.com 192.0.2.10:443' \
+    'ipv6-listener.example.com [2001:db8::10]:443'; do
+    read -r listener_domain listener_endpoint <<< "$listener_case"
+    listener_conf="${VHOST_TEST_DIR}/conf/${listener_domain}.conf"
+    listener_webroot="${VHOST_TEST_DIR}/www/${listener_domain}"
+    mkdir -p "$listener_webroot"
+    cat > "$listener_conf" <<EOF
+server {
+    listen ${listener_endpoint} ssl;
+    server_name ${listener_domain};
+    root ${listener_webroot};
+    index index.html;
+}
+EOF
+    env LNMP_ASSUME_YES=1 \
+        ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+        NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+        LNMP_BACKUP_ROOT="${TEST_TMP}/backups" \
+        bash "${REPO_DIR}/tools/ssl.sh" self "$listener_domain" \
+        >"${TEST_TMP}/${listener_domain}.out" 2>&1
+    assert_line "    listen ${listener_endpoint} ssl;" "$listener_conf" \
+        "${listener_domain} exact HTTPS listener"
+    assert_eq 1 "$(grep -Fc 'server {' "$listener_conf")" \
+        "${listener_domain} must not gain a wildcard HTTPS server"
+    if grep -Fq 'listen 443 ssl;' "$listener_conf"; then
+        fail "${listener_domain} gained a wildcard HTTPS listener"
+    fi
+    assert_line "    server_name ${listener_domain};" "$listener_conf" \
+        "${listener_domain} reconciled server name"
+done
+
+SIGNAL_ADD_DOMAIN="signal-add.example.com"
+SIGNAL_ADD_WEBROOT="${VHOST_TEST_DIR}/www/${SIGNAL_ADD_DOMAIN}"
+SIGNAL_BACKUPS="${TEST_TMP}/signal-backups"
+mkdir -p "$SIGNAL_ADD_WEBROOT"
+printf 'preserve\n' > "${SIGNAL_ADD_WEBROOT}/sentinel"
+: > "$SYSTEMCTL_CALL_LOG"
+set +e
+env LNMP_ASSUME_YES=1 \
+    VHOST_DIR="${VHOST_TEST_DIR}/conf" WEBROOT_BASE="${VHOST_TEST_DIR}/www" \
+    REWRITE_DIR="${VHOST_TEST_DIR}/rewrite" \
+    LNMP_NGINX_CONF_DIR="$SECURITY_ROOT" VHOST_SECURITY_DIR="$SECURITY_MODES" \
+    NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+    SYSTEMCTL_CALL_LOG="$SYSTEMCTL_CALL_LOG" \
+    VHOST_SIGNAL_ON_RELOAD=INT VHOST_SIGNAL_GUARD="${TEST_TMP}/signal-add.guard" \
+    WEB_OWNER="$(id -u):$(id -g)" LNMP_BACKUP_ROOT="$SIGNAL_BACKUPS" \
+    bash "${REPO_DIR}/tools/vhost.sh" add "$SIGNAL_ADD_DOMAIN" --rewrite none \
+    >"${TEST_TMP}/signal-add.out" 2>&1
+rc=$?
+set -e
+assert_eq 130 "$rc" 'INT during vhost activation exit code'
+[[ ! -e "${VHOST_TEST_DIR}/conf/${SIGNAL_ADD_DOMAIN}.conf" ]] \
+    || fail 'INT during vhost activation must remove the activated config'
+[[ ! -e "${SECURITY_MODES}/${SIGNAL_ADD_DOMAIN}.conf" ]] \
+    || fail 'INT during vhost activation must remove the activated security mode'
+assert_line 'preserve' "${SIGNAL_ADD_WEBROOT}/sentinel" \
+    'INT during vhost activation preserves webroot'
+assert_line 'is-active --quiet nginx' "$SYSTEMCTL_CALL_LOG" \
+    'vhost activation rollback verifies Nginx health'
+ADD_STATUS=$(find "$SIGNAL_BACKUPS" -name status -type f -print -quit)
+assert_eq rolled-back "$(cat "$ADD_STATUS")" 'vhost activation rollback status'
+
+SIGNAL_DELETE_DOMAIN="signal-delete.example.com"
+SIGNAL_DELETE_CONF="${VHOST_TEST_DIR}/conf/${SIGNAL_DELETE_DOMAIN}.conf"
+SIGNAL_DELETE_MODE="${SECURITY_MODES}/${SIGNAL_DELETE_DOMAIN}.conf"
+SIGNAL_DELETE_WEBROOT="${VHOST_TEST_DIR}/www/${SIGNAL_DELETE_DOMAIN}"
+mkdir -p "$SIGNAL_DELETE_WEBROOT"
+printf 'preserve\n' > "${SIGNAL_DELETE_WEBROOT}/sentinel"
+cat > "$SIGNAL_DELETE_CONF" <<EOF
+server {
+    listen 80;
+    server_name ${SIGNAL_DELETE_DOMAIN};
+    root ${SIGNAL_DELETE_WEBROOT};
+}
+EOF
+printf '%s managed;\n' "$SIGNAL_DELETE_DOMAIN" > "$SIGNAL_DELETE_MODE"
+cp "$SIGNAL_DELETE_CONF" "${TEST_TMP}/signal-delete.conf.before"
+cp "$SIGNAL_DELETE_MODE" "${TEST_TMP}/signal-delete.mode.before"
+rm -rf "$SIGNAL_BACKUPS"
+: > "$SYSTEMCTL_CALL_LOG"
+set +e
+env LNMP_ASSUME_YES=1 \
+    VHOST_DIR="${VHOST_TEST_DIR}/conf" WEBROOT_BASE="${VHOST_TEST_DIR}/www" \
+    LNMP_NGINX_CONF_DIR="$SECURITY_ROOT" VHOST_SECURITY_DIR="$SECURITY_MODES" \
+    NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+    SYSTEMCTL_CALL_LOG="$SYSTEMCTL_CALL_LOG" \
+    VHOST_SIGNAL_ON_RELOAD=TERM VHOST_SIGNAL_GUARD="${TEST_TMP}/signal-delete.guard" \
+    LNMP_BACKUP_ROOT="$SIGNAL_BACKUPS" \
+    bash "${REPO_DIR}/tools/vhost.sh" del "$SIGNAL_DELETE_DOMAIN" \
+    >"${TEST_TMP}/signal-delete.out" 2>&1
+rc=$?
+set -e
+assert_eq 143 "$rc" 'TERM during vhost removal exit code'
+cmp -s "${TEST_TMP}/signal-delete.conf.before" "$SIGNAL_DELETE_CONF" \
+    || fail 'TERM during vhost removal must restore the config'
+cmp -s "${TEST_TMP}/signal-delete.mode.before" "$SIGNAL_DELETE_MODE" \
+    || fail 'TERM during vhost removal must restore the security mode'
+assert_line 'preserve' "${SIGNAL_DELETE_WEBROOT}/sentinel" \
+    'TERM during vhost removal preserves webroot'
+assert_line 'is-active --quiet nginx' "$SYSTEMCTL_CALL_LOG" \
+    'vhost removal rollback verifies Nginx health'
+DELETE_STATUS=$(find "$SIGNAL_BACKUPS" -name status -type f -print -quit)
+assert_eq rolled-back "$(cat "$DELETE_STATUS")" 'vhost removal rollback status'
+
+AOP_DOMAIN="aop-delete.example.com"
+AOP_CONF="${VHOST_TEST_DIR}/conf/${AOP_DOMAIN}.conf"
+AOP_DIR="${TEST_TMP}/aop"
+mkdir -p "$AOP_DIR"
+cat > "$AOP_CONF" <<EOF
+server {
+    listen 192.0.2.10:443 ssl;
+    server_name ${AOP_DOMAIN};
+    # BEGIN LNMP CLOUDFLARE AOP
+    ssl_client_certificate ${AOP_DIR}/${AOP_DOMAIN}.ca.pem;
+    ssl_verify_client on;
+    # END LNMP CLOUDFLARE AOP
+}
+EOF
+set +e
+env LNMP_ASSUME_YES=1 VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    VHOST_SECURITY_DIR="$SECURITY_MODES" CLOUDFLARE_AOP_DIR="$AOP_DIR" \
+    bash "${REPO_DIR}/tools/vhost.sh" del "$AOP_DOMAIN" \
+    >"${TEST_TMP}/aop-delete.out" 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'vhost deletion with managed AOP marker exit code'
+grep -Fq 'disable proxy-only, then disable AOP' "${TEST_TMP}/aop-delete.out" \
+    || fail 'AOP-protected deletion must instruct proxy-only then AOP disablement'
+[[ -f "$AOP_CONF" ]] || fail 'AOP-protected vhost config must be preserved'
+grep -v 'LNMP CLOUDFLARE AOP\|ssl_client_certificate\|ssl_verify_client' \
+    "$AOP_CONF" > "${AOP_CONF}.without-marker"
+mv "${AOP_CONF}.without-marker" "$AOP_CONF"
+: > "${AOP_DIR}/${AOP_DOMAIN}.ca.pem"
+set +e
+env LNMP_ASSUME_YES=1 VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    VHOST_SECURITY_DIR="$SECURITY_MODES" CLOUDFLARE_AOP_DIR="$AOP_DIR" \
+    bash "${REPO_DIR}/tools/vhost.sh" del "$AOP_DOMAIN" \
+    >"${TEST_TMP}/aop-ca-delete.out" 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'vhost deletion with managed AOP CA exit code'
+[[ -f "$AOP_CONF" ]] || fail 'AOP CA-protected vhost config must be preserved'
+
+rm -f "$AOP_CONF"
+set +e
+env LNMP_ASSUME_YES=1 VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    VHOST_SECURITY_DIR="$SECURITY_MODES" CLOUDFLARE_AOP_DIR="$AOP_DIR" \
+    bash "${REPO_DIR}/tools/vhost.sh" del "$AOP_DOMAIN" \
+    >"${TEST_TMP}/aop-orphan-ca-delete.out" 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'vhost deletion with orphaned managed AOP CA exit code'
+grep -Fq 'disable proxy-only, then disable AOP' \
+    "${TEST_TMP}/aop-orphan-ca-delete.out" \
+    || fail 'orphaned AOP CA deletion must instruct proxy-only then AOP disablement'
+
 LEGACY_CONF="${VHOST_TEST_DIR}/conf/legacy.example.com.conf"
 cat > "$LEGACY_CONF" <<'EOF'
 server {
@@ -445,4 +679,41 @@ cmp -s "${TEST_TMP}/rollback.before" "$ROLLBACK_CONF" \
 grep -Fq 'original files were restored' "${TEST_TMP}/rollback-output" \
     || fail 'rollback diagnostic must identify restoration'
 
+
+# Fresh acme.sh bootstrap consumes the dedicated source cache, not the checkout.
+(
+    export ACME_HOME="${TEST_TMP}/acme-bootstrap/home"
+    export ACME_BIN="${ACME_HOME}/acme.sh"
+    export LNMP_SOURCE_CACHE_ROOT="${TEST_TMP}/acme-bootstrap/cache"
+    source "${REPO_DIR}/tools/ssl.sh"
+    mkdir -p "$LNMP_SOURCE_CACHE_ROOT" "${TEST_TMP}/acme-bootstrap/stage/acme.sh-${ACME_SH_VER}"
+    cat > "${TEST_TMP}/acme-bootstrap/stage/acme.sh-${ACME_SH_VER}/acme.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ " $* " = *" --install "* ]]; then
+    home=''
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --home) home="$2"; shift 2 ;;
+            *) shift ;;
+        esac
+    done
+    mkdir -p "$home"
+    cp "$0" "$home/acme.sh"
+    chmod 0700 "$home/acme.sh"
+fi
+EOF
+    chmod +x "${TEST_TMP}/acme-bootstrap/stage/acme.sh-${ACME_SH_VER}/acme.sh"
+    tar -czf "${LNMP_SOURCE_CACHE_ROOT}/$(basename "$ACME_SH_URL")" \
+        -C "${TEST_TMP}/acme-bootstrap/stage" "acme.sh-${ACME_SH_VER}"
+    download_src() {
+        [[ "$1" = acme.sh && -f "${LNMP_SOURCE_CACHE_ROOT}/$(basename "$2")" ]]
+    }
+    crontab() {
+        if [[ "${1:-}" = - ]]; then cat >/dev/null; return 0; fi
+        return 1
+    }
+    _ensure_acme ''
+    [[ -x "$ACME_BIN" ]] || fail 'dedicated-cache acme.sh bootstrap failed'
+)
 printf 'ssl_test: PASS\n'

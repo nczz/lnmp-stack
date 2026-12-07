@@ -4,7 +4,9 @@
 # Colors
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 
+# shellcheck disable=SC2034  # Repository root is consumed by sourced component libraries.
 cur_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LNMP_SOURCE_CACHE_ROOT="${LNMP_SOURCE_CACHE_ROOT:-/var/cache/lnmp/src}"
 LOG_FILE="/root/lnmp-install.log"
 
 log_info()  { echo -e "${CYAN}[INFO]${NC} $*" | tee -a "$LOG_FILE"; }
@@ -124,6 +126,103 @@ validate_private_file() {
         || die_code "$EX_USAGE" "${kind^} must not be accessible by group or others: ${path} (mode ${mode})."
 }
 
+# _snapshot_regular_file KIND SOURCE DESTINATION FORBIDDEN_MODE — copy a
+# current-EUID-owned regular file through validated descriptors.  FORBIDDEN_MODE
+# is an octal mask of source permission bits that must not be set.
+_snapshot_regular_file() {
+    local kind="$1" source="$2" destination="$3" forbidden_mode="$4" result
+
+    result=$(python3 - "$source" "$destination" "$forbidden_mode" 2>/dev/null <<'PY'
+import os
+import stat
+import sys
+
+source, destination, forbidden_mode = sys.argv[1:4]
+source_fd = None
+destination_fd = None
+destination_created = False
+success = False
+
+try:
+    source_fd = os.open(
+        source,
+        os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+    )
+    source_stat = os.fstat(source_fd)
+    if not stat.S_ISREG(source_stat.st_mode):
+        raise OSError("source is not a regular file")
+    if source_stat.st_uid != os.geteuid():
+        raise OSError("source is not owned by the current effective user")
+    if source_stat.st_mode & int(forbidden_mode, 8):
+        raise OSError("source permissions are too broad")
+
+    destination_fd = os.open(
+        destination,
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | os.O_NOFOLLOW
+        | getattr(os, "O_CLOEXEC", 0),
+        0o600,
+    )
+    destination_created = True
+    os.fchmod(destination_fd, 0o600)
+
+    while True:
+        chunk = os.read(source_fd, 1024 * 1024)
+        if not chunk:
+            break
+        view = memoryview(chunk)
+        while view:
+            written = os.write(destination_fd, view)
+            if written == 0:
+                raise OSError("short write while copying snapshot")
+            view = view[written:]
+    success = True
+except BaseException:
+    pass
+finally:
+    if destination_fd is not None:
+        try:
+            os.close(destination_fd)
+        except OSError:
+            success = False
+    if source_fd is not None:
+        try:
+            os.close(source_fd)
+        except OSError:
+            success = False
+    if not success and destination_created:
+        try:
+            os.unlink(destination)
+        except OSError:
+            pass
+
+if success:
+    print("success")
+PY
+    ) || result=
+    if [[ "$result" = success ]]; then
+        return 0
+    fi
+    printf 'Cannot create protected %s snapshot: %s\n' "$kind" "$destination" >&2
+    return "$EX_USAGE"
+}
+
+# snapshot_private_file KIND SOURCE DESTINATION — take a race-resistant copy of
+# a private regular file. Validation is performed on the same descriptor that
+# is copied, and the destination must not already exist.
+snapshot_private_file() {
+    _snapshot_regular_file "$1" "$2" "$3" 077
+}
+
+# snapshot_owned_file KIND SOURCE DESTINATION — take a race-resistant copy of
+# a current-EUID-owned regular file that is not group- or other-writable.
+# Group and other read bits are allowed; the destination is always mode 0600.
+snapshot_owned_file() {
+    _snapshot_regular_file "$1" "$2" "$3" 022
+}
+
 validate_mysql_name() {
     local kind="$1" value="$2"
     [[ "$value" =~ ^[A-Za-z0-9_]{1,64}$ ]] \
@@ -164,12 +263,65 @@ check_root() {
     [[ $EUID -eq 0 ]] || die "This script must be run as root"
 }
 
+_validate_download_cache_directory() {
+    local directory="$1" allow_sticky="${2:-n}" require_current="${3:-n}" mode owner
+
+    [[ -d "$directory" && ! -L "$directory" ]] \
+        || die "Source cache path must contain only protected directories, not symlinks: ${directory}"
+    if ! mode=$(stat -c '%a' "$directory" 2>/dev/null) \
+            || ! owner=$(stat -c '%u' "$directory" 2>/dev/null); then
+        mode=$(stat -f '%Lp' "$directory" 2>/dev/null) \
+            || die "Cannot inspect source cache path permissions: ${directory}"
+        owner=$(stat -f '%u' "$directory" 2>/dev/null) \
+            || die "Cannot inspect source cache path owner: ${directory}"
+    fi
+    [[ "$mode" =~ ^[0-7]{3,4}$ && "$owner" =~ ^[0-9]+$ ]] \
+        || die "Invalid source cache path metadata on ${directory}"
+    if [[ "$require_current" = y ]]; then
+        (( owner == EUID )) \
+            || die "Source cache directory must be owned by the current operator: ${directory}"
+    else
+        (( owner == 0 || owner == EUID )) \
+            || die "Source cache ancestry must be owned by root or the current operator: ${directory}"
+    fi
+    if (( (8#$mode & 022) != 0 )); then
+        [[ "$allow_sticky" = y ]] && (( owner == 0 && (8#$mode & 01000) != 0 )) \
+            || die "Source cache path must not be writable by group or others: ${directory} (mode ${mode})"
+    fi
+}
+
+_ensure_download_cache_directory() {
+    local directory="$1" current=/ component candidate allow_sticky
+    local -a components=()
+    [[ "$directory" =~ ^/([A-Za-z0-9._+@%=-]+/)*[A-Za-z0-9._+@%=-]+$ ]] \
+        || die "Invalid absolute source cache path: ${directory}"
+    IFS=/ read -r -a components <<< "${directory#/}"
+    _validate_download_cache_directory / y n
+    for component in "${components[@]}"; do
+        [[ -n "$component" && "$component" != . && "$component" != .. ]] \
+            || die "Invalid source cache path component: ${directory}"
+        candidate="${current%/}/${component}"
+        if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
+            mkdir -m 0700 -- "$candidate" \
+                || die "Cannot create protected source cache: ${candidate}"
+        fi
+        allow_sticky=y
+        [[ "$candidate" = "$directory" ]] && allow_sticky=n
+        if [[ "$candidate" = "$directory" ]]; then
+            _validate_download_cache_directory "$candidate" "$allow_sticky" y
+        else
+            _validate_download_cache_directory "$candidate" "$allow_sticky" n
+        fi
+        current="$candidate"
+    done
+}
+
 # Download an HTTPS source artifact and require a pinned SHA-256 digest.
 # Usage: download_src "Name" "URL" "sha256" ["accept/media-type"]
 download_src() {
     local name="$1" url="$2" sha256="${3:-}" accept="${4:-}"
-    local filename dest partial
-    local -a wget_args=(--https-only --continue --progress=dot:giga --prefer-family=IPv4 -T 120 -t 1)
+    local filename cache_dir cache_ref dest display_dest mode cache_fd rc
+    local -a wget_args=(--https-only --progress=dot:giga --prefer-family=IPv4 -T 120 -t 1)
 
     [[ "$url" == https://* ]] || die "Refusing non-HTTPS source for ${name}: ${url}"
     [[ "$sha256" =~ ^[0-9a-fA-F]{64}$ ]] || die "Missing or invalid SHA-256 for ${name}"
@@ -178,39 +330,79 @@ download_src() {
     [[ -z "$accept" ]] || wget_args+=( "--header=Accept: ${accept}" )
 
     filename="$(basename "${url%%\?*}")"
-    dest="${cur_dir}/src/${filename}"
-    partial="${dest}.part"
-    mkdir -p "${cur_dir}/src"
+    [[ -n "$filename" && "$filename" != "." && "$filename" != ".." ]] \
+        || die "Cannot determine a safe cache filename for ${name}"
+    cache_dir="$LNMP_SOURCE_CACHE_ROOT"
+    display_dest="${cache_dir}/${filename}"
 
-    if [[ -f "$dest" ]]; then
+    _ensure_download_cache_directory "$cache_dir"
+    exec {cache_fd}<"$cache_dir" || die "Cannot open protected source cache: ${cache_dir}"
+    cache_ref="/proc/${BASHPID}/fd/${cache_fd}"
+    [[ -d "$cache_ref" ]] || die "Cannot bind protected source cache descriptor: ${cache_dir}"
+    dest="${cache_ref}/${filename}"
+
+    if [[ -e "$dest" || -L "$dest" ]]; then
+        [[ -f "$dest" && ! -L "$dest" && -O "$dest" ]] \
+            || die "Refusing unsafe cached destination for ${name}: ${display_dest}"
+        if ! mode=$(stat -c '%a' "$dest" 2>/dev/null); then
+            mode=$(stat -f '%Lp' "$dest" 2>/dev/null) \
+                || die "Cannot inspect cached destination permissions: ${display_dest}"
+        fi
+        [[ "$mode" =~ ^[0-7]{3,4}$ ]] \
+            || die "Invalid cached destination permissions on ${display_dest}: ${mode}"
+        (( (8#$mode & 022) == 0 )) \
+            || die "Cached destination must not be writable by group or others: ${display_dest} (mode ${mode})"
         if verify_sha256 "$dest" "$sha256"; then
+            exec {cache_fd}<&-
             log_info "${name}: ${filename} [verified cache]"
             return 0
         fi
         log_warn "${name}: removing cached file with invalid checksum."
-        rm -f "$dest"
+        rm -f -- "$dest" || die "Cannot remove invalid cached destination for ${name}: ${display_dest}"
     fi
 
     log_info "Downloading ${name} from ${url} ..."
-    local i delay attempts=4
-    for ((i = 1; i <= attempts; i++)); do
-        if wget "${wget_args[@]}" -O "$partial" "$url" 2>&1 | tee -a "$LOG_FILE"; then
-            if verify_sha256 "$partial" "$sha256"; then
-                mv "$partial" "$dest"
-                log_ok "${name} downloaded and verified."
-                return 0
-            fi
-            log_err "Checksum mismatch: ${name}"
-            rm -f "$partial"
-        fi
-        if (( i < attempts )); then
-            delay=$((i * i * 5))
-            log_warn "Download attempt ${i}/${attempts} failed for ${name}; retrying in ${delay}s."
-            sleep "$delay"
-        fi
-    done
+    if (
+        local partial i delay wget_rc attempts=4
+        partial=''
+        cleanup_partial() {
+            [[ -z "$partial" ]] || rm -f -- "$partial"
+        }
+        trap cleanup_partial EXIT
+        trap 'cleanup_partial; exit 130' INT
+        trap 'cleanup_partial; exit 143' TERM
 
-    rm -f "$partial"
+        partial=$(mktemp "${cache_ref}/.${filename}.part.XXXXXXXX") || exit 1
+        for ((i = 1; i <= attempts; i++)); do
+            wget "${wget_args[@]}" --continue -O "$partial" "$url" 2>&1 | tee -a "$LOG_FILE"
+            wget_rc=${PIPESTATUS[0]}
+            if (( wget_rc == 0 )); then
+                if verify_sha256 "$partial" "$sha256"; then
+                    mv -f -- "$partial" "$dest" || exit 1
+                    partial=''
+                    exit 0
+                fi
+                log_err "Checksum mismatch: ${name}"
+                : > "$partial" || exit 1
+            fi
+            if (( i < attempts )); then
+                delay=$((i * i * 5))
+                log_warn "Download attempt ${i}/${attempts} failed for ${name}; retrying in ${delay}s."
+                sleep "$delay"
+            fi
+        done
+        exit 1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+    exec {cache_fd}<&-
+    if (( rc == 0 )); then
+        log_ok "${name} downloaded and verified."
+        return 0
+    fi
+    (( rc == 130 || rc == 143 )) && return "$rc"
     die "Failed to download and verify ${name}"
 }
 
@@ -290,7 +482,7 @@ remove_installed_version() {
 # Usage: tar_cd "filename.tar.gz" ["expected_dir_name"]
 tar_cd() {
     local file="$1" dir="${2:-}"
-    local src_dir="${cur_dir}/src"
+    local src_dir="$LNMP_SOURCE_CACHE_ROOT"
 
     cd "$src_dir" || die "Cannot cd to ${src_dir}"
 

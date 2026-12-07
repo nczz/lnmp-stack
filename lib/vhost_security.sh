@@ -55,7 +55,7 @@ vhost_security_edge_is_ready() {
 vhost_security_require_edge_ready() {
     vhost_security_edge_is_ready && return 0
     printf '%s\n' \
-        'Cloudflare edge includes are not installed. Run: lnmp --yes cloudflare real-ip update' >&2
+        'Per-vhost security edge includes are not installed. Run: lnmp --yes security vhost-modes' >&2
     return "$EX_UNAVAILABLE"
 }
 
@@ -121,36 +121,57 @@ vhost_security_render_mode_file() {
     done
 }
 
-_vhost_security_restore_mode() {
-    local target="$1" backup="$2" nginx_bin="$3" systemctl_bin="$4"
-    local service="$5" backup_dir="$6"
+_vhost_security_mark_status() {
+    local backup_dir="$1" status="$2"
+    printf '%s\n' "$status" > "${backup_dir}/status" \
+        && chmod 0600 "${backup_dir}/status"
+}
+
+_vhost_security_restore_file() {
+    local target="$1" backup="$2" target_dir target_name restore_temp
 
     if [[ "$backup" = ABSENT ]]; then
-        rm -f -- "$target"
-    else
-        cp -p -- "$backup" "$target"
+        rm -f -- "$target" || return 1
+        return 0
     fi
-    if "$nginx_bin" -t >/dev/null 2>&1 \
+
+    target_dir="${target%/*}"
+    target_name="${target##*/}"
+    restore_temp=$(mktemp "${target_dir}/.${target_name}.rollback.XXXXXX") || return 1
+    if ! cp -p -- "$backup" "$restore_temp" || ! mv -- "$restore_temp" "$target"; then
+        rm -f -- "$restore_temp"
+        return 1
+    fi
+    return 0
+}
+
+_vhost_security_restore_mode() {
+    local target="$1" backup="$2" nginx_bin="$3" systemctl_bin="$4"
+    local service="$5" backup_dir="$6" restore_failed=0
+
+    _vhost_security_restore_file "$target" "$backup" || restore_failed=1
+    if (( restore_failed == 0 )) \
+            && "$nginx_bin" -t >/dev/null 2>&1 \
             && "$systemctl_bin" reload "$service" \
-            && "$systemctl_bin" is-active --quiet "$service"; then
-        printf 'rolled-back\n' > "${backup_dir}/status"
-        chmod 0600 "${backup_dir}/status"
+            && "$systemctl_bin" is-active --quiet "$service" \
+            && _vhost_security_mark_status "$backup_dir" rolled-back; then
         printf 'Vhost security mode rolled back. Backup: %s\n' "$backup_dir" >&2
         return 0
     fi
 
-    printf 'rollback-failed\n' > "${backup_dir}/status"
-    chmod 0600 "${backup_dir}/status"
+    _vhost_security_mark_status "$backup_dir" rollback-failed || true
     printf 'Vhost security mode rollback failed. Backup: %s\n' "$backup_dir" >&2
     return 1
 }
 
-vhost_security_set() {
+vhost_security_set() (
     local domain="$1" mode="$2"
-    local conf_dir vhost_dir vhost_file modes_dir target temp backup_root backup_dir backup=ABSENT names_output
+    local conf_dir vhost_dir vhost_file modes_dir target temp='' backup_root backup_dir=''
+    local backup=ABSENT names_output
     local nginx_bin="${NGINX_BIN:-${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}}"
     local systemctl_bin="${SYSTEMCTL_BIN:-${LNMP_SYSTEMCTL_BIN:-systemctl}}"
     local service="${LNMP_NGINX_SERVICE:-nginx}"
+    local mutation=0 committed=0 rollback_rc=0
     local -a names=()
 
     validate_domain "$domain"
@@ -210,30 +231,51 @@ vhost_security_set() {
         backup="${backup_dir}/${domain}.conf"
         cp -p -- "$target" "$backup" || { rm -f -- "$temp"; return 1; }
     fi
-    printf '%s\t%s\n' "$backup" "$target" > "${backup_dir}/manifest"
-    printf 'pending\n' > "${backup_dir}/status"
-    chmod 0600 "${backup_dir}/manifest" "${backup_dir}/status"
+    printf '%s\t%s\n' "$backup" "$target" > "${backup_dir}/manifest" \
+        || { rm -f -- "$temp"; return 1; }
+    chmod 0600 "${backup_dir}/manifest"
+    _vhost_security_mark_status "$backup_dir" pending || { rm -f -- "$temp"; return 1; }
 
-    if ! mv -- "$temp" "$target" \
-            || ! "$nginx_bin" -t >/dev/null 2>&1 \
-            || ! "$systemctl_bin" reload "$service" \
-            || ! "$systemctl_bin" is-active --quiet "$service"; then
-        rm -f -- "$temp"
-        _vhost_security_restore_mode "$target" "$backup" "$nginx_bin" \
-            "$systemctl_bin" "$service" "$backup_dir" || true
-        return 1
-    fi
+    # shellcheck disable=SC2329  # Invoked indirectly by EXIT.
+    _vhost_security_set_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        rm -f -- "$temp" || true
+        if (( mutation != 0 && committed == 0 )); then
+            _vhost_security_restore_mode "$target" "$backup" "$nginx_bin" \
+                "$systemctl_bin" "$service" "$backup_dir" || rollback_rc=$?
+            if (( rollback_rc != 0 && exit_code == 0 )); then
+                exit_code=1
+            fi
+        fi
+        exit "$exit_code"
+    }
+    trap _vhost_security_set_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
-    printf 'completed\n' > "${backup_dir}/status"
-    chmod 0600 "${backup_dir}/status"
+    mutation=1
+    mv -- "$temp" "$target" \
+        && "$nginx_bin" -t >/dev/null 2>&1 \
+        && "$systemctl_bin" reload "$service" \
+        && "$systemctl_bin" is-active --quiet "$service" \
+        || return 1
+
+    _vhost_security_mark_status "$backup_dir" completed || return 1
+    committed=1
     printf 'Vhost %s security mode set to %s.\n' "$domain" "$mode"
     printf 'Backup: %s\n' "$backup_dir"
-}
+)
 
-vhost_security_sync_names() {
+vhost_security_sync_names() (
     local domain="$1" backup_dir="$2"
     shift 2
-    local target mode temp backup
+    local target mode temp='' backup transaction_dir
+    local nginx_bin="${NGINX_BIN:-${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}}"
+    local systemctl_bin="${SYSTEMCTL_BIN:-${LNMP_SYSTEMCTL_BIN:-systemctl}}"
+    local service="${LNMP_NGINX_SERVICE:-nginx}"
+    local mutation=0 committed=0 rollback_rc=0
 
     vhost_security_is_ready || return 1
     target=$(vhost_security_mode_path "$domain")
@@ -272,16 +314,76 @@ vhost_security_sync_names() {
         return 1
     fi
 
-    backup="${backup_dir}/vhost-security/${domain}.conf"
-    mkdir -p "$(dirname "$backup")" || { rm -f -- "$temp"; return 2; }
-    chmod 0700 "$backup_dir" "$(dirname "$backup")"
-    [[ -f "$backup" ]] || cp -p -- "$target" "$backup" || {
+    [[ -x "$nginx_bin" ]] || {
         rm -f -- "$temp"
+        printf 'Nginx binary is unavailable: %s\n' "$nginx_bin" >&2
         return 2
     }
-    mv -- "$temp" "$target" || { rm -f -- "$temp"; return 2; }
+    "$systemctl_bin" is-active --quiet "$service" || {
+        rm -f -- "$temp"
+        printf 'Nginx service is not active; refusing configuration mutation.\n' >&2
+        return 2
+    }
+    "$nginx_bin" -t >/dev/null 2>&1 || {
+        rm -f -- "$temp"
+        printf 'Existing Nginx configuration is invalid; refusing configuration mutation.\n' >&2
+        return 2
+    }
+
+    transaction_dir="${backup_dir}/vhost-security"
+    [[ ! -L "$backup_dir" && ! -L "$transaction_dir" ]] || {
+        rm -f -- "$temp"
+        printf 'Vhost security backup directory must not be a symlink: %s\n' "$backup_dir" >&2
+        return 2
+    }
+    mkdir -p "$transaction_dir" || { rm -f -- "$temp"; return 2; }
+    chmod 0700 "$backup_dir" "$transaction_dir"
+    backup="${transaction_dir}/${domain}.conf"
+    if [[ -e "$backup" || -L "$backup" ]]; then
+        [[ -f "$backup" && ! -L "$backup" ]] || {
+            rm -f -- "$temp"
+            printf 'Vhost security backup must be a regular, non-symlink file: %s\n' "$backup" >&2
+            return 2
+        }
+    else
+        cp -p -- "$target" "$backup" || { rm -f -- "$temp"; return 2; }
+    fi
+    printf '%s\t%s\n' "$backup" "$target" > "${transaction_dir}/manifest" \
+        || { rm -f -- "$temp"; return 2; }
+    chmod 0600 "${transaction_dir}/manifest"
+    _vhost_security_mark_status "$transaction_dir" pending \
+        || { rm -f -- "$temp"; return 2; }
+
+    # shellcheck disable=SC2329  # Invoked indirectly by EXIT.
+    _vhost_security_sync_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        rm -f -- "$temp" || true
+        if (( mutation != 0 && committed == 0 )); then
+            _vhost_security_restore_mode "$target" "$backup" "$nginx_bin" \
+                "$systemctl_bin" "$service" "$transaction_dir" || rollback_rc=$?
+            if (( rollback_rc != 0 && exit_code == 0 )); then
+                exit_code=2
+            fi
+        fi
+        exit "$exit_code"
+    }
+    trap _vhost_security_sync_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    mutation=1
+    mv -- "$temp" "$target" \
+        && "$nginx_bin" -t >/dev/null 2>&1 \
+        && "$systemctl_bin" reload "$service" \
+        && "$systemctl_bin" is-active --quiet "$service" \
+        || return 2
+
+    _vhost_security_mark_status "$transaction_dir" completed || return 2
+    committed=1
     return 0
-}
+)
 
 vhost_security_restore_backup() {
     local backup_dir="$1" backup target
@@ -326,31 +428,39 @@ _vhost_security_render_map() {
 _vhost_security_restore_repair() {
     local nginx_conf="$1" nginx_backup="$2" map_file="$3" map_backup="$4"
     local nginx_bin="$5" systemctl_bin="$6" service="$7" backup_dir="$8"
+    shift 8
+    local item existed path restore_failed=0
 
-    [[ "$nginx_backup" = ABSENT ]] || cp -p -- "$nginx_backup" "$nginx_conf"
-    if [[ "$map_backup" = ABSENT ]]; then
-        rm -f -- "$map_file"
-    else
-        cp -p -- "$map_backup" "$map_file"
-    fi
-    if "$nginx_bin" -t >/dev/null 2>&1 \
+    _vhost_security_restore_file "$nginx_conf" "$nginx_backup" || restore_failed=1
+    _vhost_security_restore_file "$map_file" "$map_backup" || restore_failed=1
+    for item in "$@"; do
+        existed="${item%%|*}"
+        path="${item#*|}"
+        if [[ "$existed" = 0 && ( -e "$path" || -L "$path" ) ]]; then
+            rmdir -- "$path" || restore_failed=1
+        fi
+    done
+
+    if (( restore_failed == 0 )) \
+            && "$nginx_bin" -t >/dev/null 2>&1 \
             && "$systemctl_bin" reload "$service" \
-            && "$systemctl_bin" is-active --quiet "$service"; then
-        printf 'rolled-back\n' > "${backup_dir}/status"
-        chmod 0600 "${backup_dir}/status"
+            && "$systemctl_bin" is-active --quiet "$service" \
+            && _vhost_security_mark_status "$backup_dir" rolled-back; then
         printf 'Vhost security-mode repair rolled back. Backup: %s\n' "$backup_dir" >&2
         return 0
     fi
 
-    printf 'rollback-failed\n' > "${backup_dir}/status"
-    chmod 0600 "${backup_dir}/status"
+    _vhost_security_mark_status "$backup_dir" rollback-failed || true
     printf 'Vhost security-mode repair rollback failed. Backup: %s\n' "$backup_dir" >&2
     return 1
 }
 
-_repair_vhost_security_modes() {
-    local conf_dir nginx_conf security_dir modes_dir enforcement_dir edge_dir map_file nginx_temp map_temp path render_rc
-    local backup_root backup_dir nginx_backup=ABSENT map_backup=ABSENT changed=0
+_repair_vhost_security_modes() (
+    local conf_dir nginx_conf security_dir modes_dir enforcement_dir edge_dir map_file
+    local nginx_temp='' map_temp='' map_temp_dir path render_rc
+    local backup_root backup_dir='' nginx_backup map_backup=ABSENT changed=0
+    local security_existed=0 modes_existed=0 enforcement_existed=0 edge_existed=0
+    local mutation=0 committed=0 rollback_rc=0
     local nginx_bin="${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
     local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
     local service="${LNMP_NGINX_SERVICE:-nginx}"
@@ -373,10 +483,12 @@ _repair_vhost_security_modes() {
         return "$EX_UNAVAILABLE"
     }
     for path in "$security_dir" "$modes_dir" "$enforcement_dir" "$edge_dir"; do
-        [[ ! -L "$path" ]] || {
-            printf 'Refusing symlinked Nginx security directory: %s\n' "$path" >&2
-            return 1
-        }
+        if [[ -e "$path" || -L "$path" ]]; then
+            [[ -d "$path" && ! -L "$path" ]] || {
+                printf 'Nginx security path must be a directory, not a symlink: %s\n' "$path" >&2
+                return 1
+            }
+        fi
     done
     if [[ -e "$map_file" || -L "$map_file" ]]; then
         [[ -f "$map_file" && ! -L "$map_file" ]] || {
@@ -410,12 +522,10 @@ _repair_vhost_security_modes() {
         printf 'Cannot locate the Nginx HTTP include section; no files changed.\n' >&2
         return 1
     fi
-    mkdir -p "$security_dir" "$modes_dir" "$enforcement_dir" "$edge_dir" || {
-        rm -f -- "$nginx_temp"
-        return 1
-    }
 
-    map_temp=$(mktemp "${security_dir}/.vhost_security.XXXXXX") || {
+    map_temp_dir="$conf_dir"
+    [[ ! -d "$security_dir" ]] || map_temp_dir="$security_dir"
+    map_temp=$(mktemp "${map_temp_dir}/.vhost_security.XXXXXX") || {
         rm -f -- "$nginx_temp"
         return 1
     }
@@ -428,43 +538,76 @@ _repair_vhost_security_modes() {
 
     cmp -s -- "$nginx_conf" "$nginx_temp" || changed=1
     [[ -f "$map_file" ]] && cmp -s -- "$map_file" "$map_temp" || changed=1
+    for path in "$security_dir" "$modes_dir" "$enforcement_dir" "$edge_dir"; do
+        [[ -d "$path" && ! -L "$path" ]] || changed=1
+    done
     if (( changed == 0 )); then
         rm -f -- "$nginx_temp" "$map_temp"
         printf 'Per-vhost security modes are already current.\n'
         return 0
     fi
 
+    [[ ! -d "$security_dir" ]] || security_existed=1
+    [[ ! -d "$modes_dir" ]] || modes_existed=1
+    [[ ! -d "$enforcement_dir" ]] || enforcement_existed=1
+    [[ ! -d "$edge_dir" ]] || edge_existed=1
+
     mkdir -p "$backup_root" || { rm -f -- "$nginx_temp" "$map_temp"; return 1; }
     backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-vhost-security-modes-XXXXXX") \
         || { rm -f -- "$nginx_temp" "$map_temp"; return 1; }
     chmod 0700 "$backup_dir"
     nginx_backup="${backup_dir}/nginx.conf"
-    cp -p -- "$nginx_conf" "$nginx_backup" || return 1
+    cp -p -- "$nginx_conf" "$nginx_backup" \
+        || { rm -f -- "$nginx_temp" "$map_temp"; return 1; }
     if [[ -f "$map_file" ]]; then
         map_backup="${backup_dir}/vhost_security.conf"
-        cp -p -- "$map_file" "$map_backup" || return 1
+        cp -p -- "$map_file" "$map_backup" \
+            || { rm -f -- "$nginx_temp" "$map_temp"; return 1; }
     fi
     printf '%s\t%s\n%s\t%s\n' "$nginx_backup" "$nginx_conf" "$map_backup" "$map_file" \
-        > "${backup_dir}/manifest"
-    printf 'pending\n' > "${backup_dir}/status"
-    chmod 0600 "${backup_dir}/manifest" "${backup_dir}/status"
+        > "${backup_dir}/manifest" || { rm -f -- "$nginx_temp" "$map_temp"; return 1; }
+    chmod 0600 "${backup_dir}/manifest"
+    _vhost_security_mark_status "$backup_dir" pending \
+        || { rm -f -- "$nginx_temp" "$map_temp"; return 1; }
 
-    if ! mv -- "$nginx_temp" "$nginx_conf" \
-            || ! mv -- "$map_temp" "$map_file" \
-            || ! "$nginx_bin" -t >/dev/null 2>&1 \
-            || ! "$systemctl_bin" reload "$service" \
-            || ! "$systemctl_bin" is-active --quiet "$service"; then
-        rm -f -- "$nginx_temp" "$map_temp"
-        _vhost_security_restore_repair "$nginx_conf" "$nginx_backup" "$map_file" \
-            "$map_backup" "$nginx_bin" "$systemctl_bin" "$service" "$backup_dir" || true
-        return 1
-    fi
+    # shellcheck disable=SC2329  # Invoked indirectly by EXIT.
+    _vhost_security_repair_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        rm -f -- "$nginx_temp" "$map_temp" || true
+        if (( mutation != 0 && committed == 0 )); then
+            _vhost_security_restore_repair "$nginx_conf" "$nginx_backup" \
+                "$map_file" "$map_backup" "$nginx_bin" "$systemctl_bin" \
+                "$service" "$backup_dir" \
+                "${edge_existed}|${edge_dir}" \
+                "${enforcement_existed}|${enforcement_dir}" \
+                "${modes_existed}|${modes_dir}" \
+                "${security_existed}|${security_dir}" || rollback_rc=$?
+            if (( rollback_rc != 0 && exit_code == 0 )); then
+                exit_code=1
+            fi
+        fi
+        exit "$exit_code"
+    }
+    trap _vhost_security_repair_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
-    printf 'completed\n' > "${backup_dir}/status"
-    chmod 0600 "${backup_dir}/status"
+    mutation=1
+    mkdir -p "$security_dir" "$modes_dir" "$enforcement_dir" "$edge_dir" \
+        && mv -- "$nginx_temp" "$nginx_conf" \
+        && mv -- "$map_temp" "$map_file" \
+        && "$nginx_bin" -t >/dev/null 2>&1 \
+        && "$systemctl_bin" reload "$service" \
+        && "$systemctl_bin" is-active --quiet "$service" \
+        || return 1
+
+    _vhost_security_mark_status "$backup_dir" completed || return 1
+    committed=1
     printf 'Per-vhost security modes installed.\n'
     printf 'Backup: %s\n' "$backup_dir"
-}
+)
 
 security_vhost_modes() {
     check_root

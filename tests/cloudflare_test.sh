@@ -13,7 +13,6 @@ export LNMP_NGINX_CONF_DIR="${TEST_TMP}/nginx"
 export VHOST_SECURITY_DIR="${LNMP_NGINX_CONF_DIR}/security/vhost_modes.d"
 export LNMP_BACKUP_ROOT="${TEST_TMP}/backups"
 export CLOUDFLARE_BACKUP_ROOT="$LNMP_BACKUP_ROOT"
-export LNMP_VERSION_STATE="${TEST_TMP}/installed-versions"
 export CLOUDFLARE_REAL_IP_FILE="${LNMP_NGINX_CONF_DIR}/security/edge.d/cloudflare-real-ip.conf"
 export CLOUDFLARE_NGINX_BIN="${TEST_TMP}/bin/nginx"
 export CLOUDFLARE_SYSTEMCTL="${TEST_TMP}/bin/systemctl"
@@ -21,10 +20,6 @@ export CLOUDFLARE_CURL_BIN="${TEST_TMP}/bin/curl"
 export CLOUDFLARE_IPS_V4_URL='https://fixtures.invalid/ips-v4'
 export CLOUDFLARE_AOP_DIR="${TEST_TMP}/etc/cloudflare/aop"
 export CLOUDFLARE_VHOST_DIR="${LNMP_NGINX_CONF_DIR}/vhost"
-export CLOUDFLARE_EDGE_SYNC_BIN="${TEST_TMP}/edge/bin/worker-bouncer"
-export CLOUDFLARE_EDGE_SYNC_CONFIG="${TEST_TMP}/edge/etc/worker.yaml"
-export CLOUDFLARE_EDGE_SYNC_SERVICE="${TEST_TMP}/edge/systemd/worker.service"
-export CLOUDFLARE_EDGE_SYNC_STATE="${TEST_TMP}/edge/state"
 export CLOUDFLARE_IPS_V6_URL='https://fixtures.invalid/ips-v6'
 export FAKE_V4="${TEST_TMP}/ips-v4"
 export FAKE_V6="${TEST_TMP}/ips-v6"
@@ -38,14 +33,18 @@ export CLOUDFLARE_NFT_BIN="${TEST_TMP}/bin/nft"
 export FAKE_NFT_ACTIVE="${TEST_TMP}/nft-active"
 export FAKE_NFT_RULESET="${TEST_TMP}/nft-ruleset"
 export FAKE_NFT_FAIL_ONCE="${TEST_TMP}/nft-fail-once"
-export CLOUDFLARE_JOURNALCTL_BIN="${TEST_TMP}/bin/journalctl"
 export FAKE_NGINX_EXTRA_CONF="${TEST_TMP}/nginx-extra.conf"
 export FAKE_SYSTEMCTL_FAIL_ONCE="${TEST_TMP}/systemctl-fail-once"
 export FAKE_SYSTEMCTL_SIGNAL_ONCE="${TEST_TMP}/systemctl-signal-once"
-export FAKE_JOURNAL_NOT_READY="${TEST_TMP}/journal-not-ready"
-export FAKE_EDGE_BINARY_TEST_FAIL="${TEST_TMP}/edge-test-fail"
-export FAKE_EDGE_BINARY_LOG="${TEST_TMP}/edge-binary.log"
-export FAKE_EDGE_DELETE_FAIL="${TEST_TMP}/edge-delete-fail"
+export CLOUDFLARE_EDGE_SYNC_BIN="${TEST_TMP}/legacy-edge/bin/worker"
+export CLOUDFLARE_EDGE_SYNC_CONFIG="${TEST_TMP}/legacy-edge/etc/worker.yaml"
+export CLOUDFLARE_EDGE_SYNC_SERVICE="${TEST_TMP}/legacy-edge/systemd/worker.service"
+export CLOUDFLARE_EDGE_SYNC_STATE="${TEST_TMP}/legacy-edge/state"
+export FAKE_EDGE_SYNC_ACTIVE="${TEST_TMP}/legacy-edge-active"
+export FAKE_EDGE_SYNC_ENABLED="${TEST_TMP}/legacy-edge-enabled"
+export FAKE_EDGE_SYNC_LOG="${TEST_TMP}/legacy-edge.log"
+export LNMP_STATE_DIR="${TEST_TMP}/lnmp-state"
+export LNMP_VERSION_STATE="${LNMP_STATE_DIR}/installed-versions"
 
 # shellcheck source=/dev/null
 source "${REPO_DIR}/versions.conf"
@@ -91,10 +90,6 @@ EOF
 cat > "$CLOUDFLARE_SYSTEMCTL" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_SYSTEMCTL_LOG"
-if [[ "${1:-}" = show ]]; then
-    printf '%s\n' '0123456789abcdef0123456789abcdef'
-    exit 0
-fi
 if [[ -f "$FAKE_SYSTEMCTL_FAIL_ONCE" \
     && "$*" = "$(cat "$FAKE_SYSTEMCTL_FAIL_ONCE")" ]]; then
     rm -f "$FAKE_SYSTEMCTL_FAIL_ONCE"
@@ -108,12 +103,25 @@ if [[ -f "$FAKE_SYSTEMCTL_SIGNAL_ONCE" ]]; then
         /bin/sleep 0.05
     fi
 fi
-exit 0
-EOF
-cat > "$CLOUDFLARE_JOURNALCTL_BIN" <<'EOF'
-#!/usr/bin/env bash
-if [[ ! -f "$FAKE_JOURNAL_NOT_READY" ]]; then
-    printf '%s\n' 'Successfully deployed infra for all accounts'
+if [[ "$*" = 'stop crowdsec-cloudflare-worker-bouncer' ]]; then
+    rm -f "$FAKE_EDGE_SYNC_ACTIVE"
+fi
+if [[ "$*" = 'start crowdsec-cloudflare-worker-bouncer' ]]; then
+    : > "$FAKE_EDGE_SYNC_ACTIVE"
+fi
+if [[ "$*" = 'disable crowdsec-cloudflare-worker-bouncer' ]]; then
+    rm -f "$FAKE_EDGE_SYNC_ENABLED"
+fi
+if [[ "$*" = 'enable crowdsec-cloudflare-worker-bouncer' ]]; then
+    : > "$FAKE_EDGE_SYNC_ENABLED"
+fi
+if [[ "$*" = 'is-active --quiet crowdsec-cloudflare-worker-bouncer' ]]; then
+    [[ -f "$FAKE_EDGE_SYNC_ACTIVE" ]]
+    exit
+fi
+if [[ "$*" = 'is-enabled --quiet crowdsec-cloudflare-worker-bouncer' ]]; then
+    [[ -f "$FAKE_EDGE_SYNC_ENABLED" ]]
+    exit
 fi
 exit 0
 EOF
@@ -156,7 +164,7 @@ case "${1:-}" in
 esac
 EOF
 chmod +x "$CLOUDFLARE_NGINX_BIN" "$CLOUDFLARE_SYSTEMCTL" \
-    "$CLOUDFLARE_CURL_BIN" "$CLOUDFLARE_NFT_BIN" "$CLOUDFLARE_JOURNALCTL_BIN"
+    "$CLOUDFLARE_CURL_BIN" "$CLOUDFLARE_NFT_BIN"
 
 cat > "$FAKE_V4" <<'EOF'
 173.245.48.0/20
@@ -261,6 +269,17 @@ cp "${CLOUDFLARE_VHOST_DIR}/edge.example.com.conf" "${TEST_TMP}/aop-original.con
 openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 365 \
     -subj '/CN=LNMP AOP Test CA' -addext 'basicConstraints=critical,CA:TRUE' \
     -keyout "${TEST_TMP}/aop-ca.key" -out "${TEST_TMP}/aop-ca.pem" >/dev/null 2>&1
+ln -s "${TEST_TMP}/aop-ca.pem" "${TEST_TMP}/aop-ca-link.pem"
+set +e
+cloudflare_aop_set enable edge.example.com "${TEST_TMP}/aop-ca-link.pem" \
+    >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'AOP symlink source refusal'
+cmp -s "${TEST_TMP}/aop-original.conf" "${CLOUDFLARE_VHOST_DIR}/edge.example.com.conf" \
+    || fail 'rejected AOP symlink changed vhost'
+[[ ! -e "${CLOUDFLARE_AOP_DIR}/edge.example.com.ca.pem" ]] \
+    || fail 'rejected AOP symlink installed CA'
 
 printf '1\n' > "$FAKE_NGINX_FAIL_ONCE"
 set +e
@@ -298,212 +317,83 @@ assert_eq 1 "$(grep -Fc '# BEGIN LNMP CLOUDFLARE AOP' \
 assert_line '    ssl_verify_client on;' \
     "${CLOUDFLARE_VHOST_DIR}/edge.example.com.conf" 'AOP client verification'
 [[ -f "${CLOUDFLARE_AOP_DIR}/edge.example.com.ca.pem" ]] || fail 'AOP CA missing'
+set +e
+cloudflare_aop_cleanup_orphan edge.example.com >/dev/null 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'active AOP orphan cleanup refusal'
 cloudflare_aop_set disable edge.example.com > "${TEST_TMP}/aop-disable.out"
 cmp -s "${TEST_TMP}/aop-original.conf" "${CLOUDFLARE_VHOST_DIR}/edge.example.com.conf" \
     || fail 'AOP disable did not restore vhost content'
 [[ ! -e "${CLOUDFLARE_AOP_DIR}/edge.example.com.ca.pem" ]] \
     || fail 'AOP disable left CA installed'
 
-EDGE_CONFIG="${TEST_TMP}/edge-source.yaml"
-cat > "$EDGE_CONFIG" <<'EOF'
-crowdsec_config:
-  lapi_key: local-bouncer-key-value
-  lapi_url: http://127.0.0.1:8080
-  insecure_skip_verify: false
-cloudflare_config:
-  accounts:
-    - id: account-id
-      zones:
-        - zone_id: zone-id
-          actions: [ban]
-          default_action: ban
-      token: cloudflare-api-token
-      account_name: operator@example.com
-EOF
-chmod 0600 "$EDGE_CONFIG"
-cloudflare_edge_sync_validate_config "$EDGE_CONFIG"
-cp "$EDGE_CONFIG" "${TEST_TMP}/edge-invalid.yaml"
-printf '%s\n' '  insecure_skip_verify: true' >> "${TEST_TMP}/edge-invalid.yaml"
-chmod 0600 "${TEST_TMP}/edge-invalid.yaml"
+install -d -m 0750 "$CLOUDFLARE_AOP_DIR"
+install -m 0644 "${TEST_TMP}/aop-ca.pem" \
+    "${CLOUDFLARE_AOP_DIR}/edge.example.com.ca.pem"
+: > "$CLOUDFLARE_PROXY_STATE_DIR"
 set +e
-cloudflare_edge_sync_validate_config "${TEST_TMP}/edge-invalid.yaml" >/dev/null 2>&1
+cloudflare_aop_cleanup_orphan edge.example.com >/dev/null 2>&1
 rc=$?
 set -e
-assert_eq 64 "$rc" 'weak edge-sync TLS config code'
-cp "$EDGE_CONFIG" "${TEST_TMP}/edge-env.yaml"
-printf '  token: $%s\n' 'CF_TOKEN' >> "${TEST_TMP}/edge-env.yaml"
-chmod 0600 "${TEST_TMP}/edge-env.yaml"
-set +e
-cloudflare_edge_sync_validate_config "${TEST_TMP}/edge-env.yaml" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 64 "$rc" 'edge-sync environment substitution code'
-cp "$EDGE_CONFIG" "${TEST_TMP}/edge-log-invalid.yaml"
-printf '%s\n' 'log_level: error' >> "${TEST_TMP}/edge-log-invalid.yaml"
-chmod 0600 "${TEST_TMP}/edge-log-invalid.yaml"
-set +e
-cloudflare_edge_sync_validate_config "${TEST_TMP}/edge-log-invalid.yaml" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 64 "$rc" 'edge-sync hidden readiness logging refusal'
-cat > "${TEST_TMP}/edge-decoy.yaml" <<'EOF'
-decoy:
-  lapi_url: https://safe.invalid
-  log_level: info
-crowdsec_config:
-  lapi_key: local-bouncer-key-value
-  lapi_url: http://8.8.8.8:8080
-cloudflare_config:
-  accounts:
-    - id: account-id
-      zones:
-        - zone_id: zone-id
-      token: cloudflare-api-token
-log_level: error
-EOF
-chmod 0600 "${TEST_TMP}/edge-decoy.yaml"
-set +e
-cloudflare_edge_sync_validate_config "${TEST_TMP}/edge-decoy.yaml" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 64 "$rc" 'edge-sync decoy YAML field refusal'
-cp "$EDGE_CONFIG" "${TEST_TMP}/edge-duplicate.yaml"
-printf '%s\n' 'log_level: info' 'log_level: error' >> "${TEST_TMP}/edge-duplicate.yaml"
-chmod 0600 "${TEST_TMP}/edge-duplicate.yaml"
-set +e
-cloudflare_edge_sync_validate_config "${TEST_TMP}/edge-duplicate.yaml" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 64 "$rc" 'edge-sync duplicate YAML field refusal'
+assert_eq 64 "$rc" 'malformed proxy state path AOP cleanup refusal'
+[[ -f "${CLOUDFLARE_AOP_DIR}/edge.example.com.ca.pem" ]] \
+    || fail 'malformed proxy state cleanup removed AOP CA'
+rm -f "$CLOUDFLARE_PROXY_STATE_DIR"
+cloudflare_aop_cleanup_orphan edge.example.com > "${TEST_TMP}/aop-cleanup.out"
+[[ ! -e "${CLOUDFLARE_AOP_DIR}/edge.example.com.ca.pem" ]] \
+    || fail 'orphan AOP cleanup left CA installed'
+AOP_CLEANUP_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/aop-cleanup.out")
+assert_eq completed "$(cat "${AOP_CLEANUP_BACKUP}/status")" \
+    'orphan AOP cleanup status'
 
-
-
-cp "${TEST_TMP}/known-good.conf" "$CLOUDFLARE_REAL_IP_FILE"
-download_src() { return 0; }
-record_installed_version() { return 0; }
-sleep() { return 0; }
-tar() {
-    local destination="$4" binary
-    mkdir -p "${destination}/crowdsec-cloudflare-worker-bouncer-v${CROWDSEC_CLOUDFLARE_WORKER_VER}"
-    binary="${destination}/crowdsec-cloudflare-worker-bouncer-v${CROWDSEC_CLOUDFLARE_WORKER_VER}/crowdsec-cloudflare-worker-bouncer"
-    cat > "$binary" <<'EOF'
+mkdir -p "$(dirname "$CLOUDFLARE_EDGE_SYNC_BIN")" \
+    "$(dirname "$CLOUDFLARE_EDGE_SYNC_CONFIG")" \
+    "$(dirname "$CLOUDFLARE_EDGE_SYNC_SERVICE")" \
+    "$CLOUDFLARE_EDGE_SYNC_STATE" "$LNMP_STATE_DIR"
+cat > "$CLOUDFLARE_EDGE_SYNC_BIN" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE_EDGE_BINARY_LOG"
-if [[ "$*" == *'-t'* && -f "$FAKE_EDGE_BINARY_TEST_FAIL" ]]; then
-    exit 1
-fi
-if [[ "$*" == *'-d'* && -f "$FAKE_EDGE_DELETE_FAIL" ]]; then
-    exit 1
-fi
-exit 0
+printf '%s\n' "$*" >> "$FAKE_EDGE_SYNC_LOG"
+[[ "$*" = "-d -c $CLOUDFLARE_EDGE_SYNC_CONFIG" \
+    && "${FAKE_EDGE_SYNC_FAIL:-0}" != 1 ]]
 EOF
-    chmod +x "$binary"
-}
-mkdir -p "$(dirname "$CLOUDFLARE_EDGE_SYNC_CONFIG")"
-: > "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local"
+chmod 0755 "$CLOUDFLARE_EDGE_SYNC_BIN"
+printf '%s\n' 'legacy private config' > "$CLOUDFLARE_EDGE_SYNC_CONFIG"
+chmod 0600 "$CLOUDFLARE_EDGE_SYNC_CONFIG"
+: > "$CLOUDFLARE_EDGE_SYNC_SERVICE"
+: > "$FAKE_EDGE_SYNC_ACTIVE"
+: > "$FAKE_EDGE_SYNC_ENABLED"
+export FAKE_EDGE_SYNC_FAIL=1
 set +e
-cloudflare_edge_sync_install "$EDGE_CONFIG" >/dev/null 2>&1
+cloudflare_edge_sync_cleanup > "${TEST_TMP}/edge-sync-cleanup-fail.out" 2>&1
 rc=$?
 set -e
-assert_eq 64 "$rc" 'edge-sync local overlay refusal'
-rm -f "${CLOUDFLARE_EDGE_SYNC_CONFIG}.local"
-printf '%s\n' "CROWDSEC_CLOUDFLARE_WORKER=${CROWDSEC_CLOUDFLARE_WORKER_VER}" \
-    > "$LNMP_VERSION_STATE"
-set +e
-cloudflare_edge_sync_install "$EDGE_CONFIG" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 64 "$rc" 'edge-sync existing version state refusal'
-rm -f "$LNMP_VERSION_STATE"
-
-: > "$FAKE_EDGE_BINARY_TEST_FAIL"
-set +e
-cloudflare_edge_sync_install "$EDGE_CONFIG" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 69 "$rc" 'edge-sync upstream validation failure'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_BIN" ]] || fail 'validation failure left edge binary'
-rm -f "$FAKE_EDGE_BINARY_TEST_FAIL"
-
-: > "$FAKE_EDGE_BINARY_LOG"
-printf '%s\n' 'restart crowdsec-cloudflare-worker-bouncer' > "$FAKE_SYSTEMCTL_FAIL_ONCE"
-set +e
-cloudflare_edge_sync_install "$EDGE_CONFIG" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 75 "$rc" 'edge-sync restart failure'
-grep -Fq -- '-d -c' "$FAKE_EDGE_BINARY_LOG" \
-    || fail 'restart failure did not remove remote Worker resources'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_BIN" ]] || fail 'restart failure left edge binary'
-EDGE_TEST_FUNCTIONS="$(declare -f download_src record_installed_version sleep tar)"
-export EDGE_TEST_FUNCTIONS
-: > "$FAKE_EDGE_BINARY_LOG"
-printf 'TERM\trestart crowdsec-cloudflare-worker-bouncer\n' > "$FAKE_SYSTEMCTL_SIGNAL_ONCE"
-set +e
-bash -c '
-    source "$1/versions.conf"
-    source "$1/lib/common.sh"
-    source "$1/lib/vhost_security.sh"
-    source "$1/lib/cloudflare.sh"
-    eval "$EDGE_TEST_FUNCTIONS"
-    cloudflare_edge_sync_install "$2"
-' _ "$REPO_DIR" "$EDGE_CONFIG" >/dev/null 2>&1
-rc=$?
-set -e
-unset EDGE_TEST_FUNCTIONS
-assert_eq 143 "$rc" 'edge-sync interrupted startup code'
-grep -Fq -- '-d -c' "$FAKE_EDGE_BINARY_LOG" \
-    || fail 'interrupted edge-sync startup did not remove remote resources'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_BIN" ]] || fail 'interrupted edge-sync startup left binary'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_CONFIG" ]] || fail 'interrupted edge-sync startup left config'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_SERVICE" ]] || fail 'interrupted edge-sync startup left service'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_STATE" ]] || fail 'interrupted edge-sync startup left state'
-
-
-
-: > "$FAKE_EDGE_BINARY_LOG"
-: > "$FAKE_JOURNAL_NOT_READY"
-set +e
-cloudflare_edge_sync_install "$EDGE_CONFIG" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 75 "$rc" 'edge-sync delayed initialization failure'
-grep -Fq -- '-d -c' "$FAKE_EDGE_BINARY_LOG" \
-    || fail 'delayed initialization did not remove remote Worker resources'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_BIN" ]] || fail 'failed edge-sync install left binary'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_CONFIG" ]] || fail 'failed edge-sync install left config'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_SERVICE" ]] || fail 'failed edge-sync install left service'
-[[ ! -e "$CLOUDFLARE_EDGE_SYNC_STATE" ]] || fail 'failed edge-sync install left state'
-rm -f "$FAKE_JOURNAL_NOT_READY"
-
-: > "$FAKE_JOURNAL_NOT_READY"
-: > "$FAKE_EDGE_DELETE_FAIL"
-set +e
-cloudflare_edge_sync_install "$EDGE_CONFIG" >/dev/null 2>&1
-rc=$?
-set -e
-assert_eq 75 "$rc" 'edge-sync remote cleanup failure'
-[[ -x "$CLOUDFLARE_EDGE_SYNC_BIN" ]] || fail 'cleanup failure did not retain recovery binary'
-[[ -f "$CLOUDFLARE_EDGE_SYNC_CONFIG" ]] || fail 'cleanup failure did not retain recovery config'
-cleanup_evidence=0
-while IFS= read -r status_file; do
-    [[ "$(cat "$status_file")" = remote-cleanup-failed ]] && cleanup_evidence=1
-done < <(find "$CLOUDFLARE_BACKUP_ROOT" -name status -type f)
-assert_eq 1 "$cleanup_evidence" 'edge-sync remote cleanup evidence'
-rm -f "$FAKE_JOURNAL_NOT_READY" "$FAKE_EDGE_DELETE_FAIL"
-_cloudflare_edge_sync_remote_cleanup
-_cloudflare_edge_sync_remove
-
-cloudflare_edge_sync_install "$EDGE_CONFIG" > "${TEST_TMP}/edge-install.out"
-[[ -x "$CLOUDFLARE_EDGE_SYNC_BIN" ]] || fail 'edge-sync binary missing'
-[[ -f "$CLOUDFLARE_EDGE_SYNC_SERVICE" ]] || fail 'edge-sync service missing'
-if [[ "$(uname -s)" = Darwin ]]; then
-    EDGE_MODE=$(stat -f '%Lp' "$CLOUDFLARE_EDGE_SYNC_CONFIG")
-else
-    EDGE_MODE=$(stat -c '%a' "$CLOUDFLARE_EDGE_SYNC_CONFIG")
+unset FAKE_EDGE_SYNC_FAIL
+assert_eq 75 "$rc" 'legacy edge-sync remote cleanup failure code'
+[[ -f "$FAKE_EDGE_SYNC_ACTIVE" && -f "$FAKE_EDGE_SYNC_ENABLED" ]] \
+    || fail 'failed legacy remote cleanup did not restore service state'
+[[ -f "$CLOUDFLARE_EDGE_SYNC_BIN" && -f "$CLOUDFLARE_EDGE_SYNC_CONFIG" ]] \
+    || fail 'failed legacy remote cleanup removed recovery files'
+EDGE_FAILED_BACKUP=$(awk -F 'Backup: ' '/Backup: / {print $2}' \
+    "${TEST_TMP}/edge-sync-cleanup-fail.out")
+assert_eq remote-cleanup-unknown-rolled-back \
+    "$(cat "${EDGE_FAILED_BACKUP}/status")" \
+    'legacy edge-sync remote failure rollback status'
+printf '%s\n' 'CROWDSEC_CLOUDFLARE_WORKER=0.0.18' > "$LNMP_VERSION_STATE"
+cloudflare_edge_sync_cleanup > "${TEST_TMP}/edge-sync-cleanup.out"
+assert_line "-d -c $CLOUDFLARE_EDGE_SYNC_CONFIG" "$FAKE_EDGE_SYNC_LOG" \
+    'legacy remote Worker cleanup invocation'
+[[ ! -e "$CLOUDFLARE_EDGE_SYNC_BIN" \
+    && ! -e "$CLOUDFLARE_EDGE_SYNC_CONFIG" \
+    && ! -e "$CLOUDFLARE_EDGE_SYNC_SERVICE" \
+    && ! -e "$CLOUDFLARE_EDGE_SYNC_STATE" ]] \
+    || fail 'legacy edge-sync local state survived successful cleanup'
+if grep -Fq 'CROWDSEC_CLOUDFLARE_WORKER=' "$LNMP_VERSION_STATE"; then
+    fail 'legacy edge-sync version state survived cleanup'
 fi
-assert_eq 600 "$EDGE_MODE" 'edge-sync config mode'
-cloudflare_edge_sync_inspect
+EDGE_CLEANUP_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/edge-sync-cleanup.out")
+assert_eq completed "$(cat "${EDGE_CLEANUP_BACKUP}/status")" \
+    'legacy edge-sync cleanup status'
 
 cp "${TEST_TMP}/known-good.conf" "$CLOUDFLARE_REAL_IP_FILE"
 set +e
