@@ -46,6 +46,8 @@ clear error instead of installing an incompatible binary.
 | Software | Version | Install Method |
 |----------|---------|----------------|
 | Nginx | 1.30.8 | Compile |
+| LuaJIT | 2.1-20261117 | Compile with Lua-enabled Nginx (optional) |
+| lua-resty-core / lrucache | 0.1.34rc3 / 0.15 | Verified Lua runtime libraries (optional) |
 | OpenSSL | 3.5.10 | Embedded in Nginx |
 | MariaDB | 11.4.14 LTS | Official binary (default) |
 | MySQL | 8.4.13.1 LTS | Official binary (not supported on Ubuntu 26.04) |
@@ -518,7 +520,14 @@ are never recompiled automatically:
 # Set before a fresh Nginx install, or review then explicitly upgrade Nginx.
 Enable_Nginx_Lua='y'
 
+
+# Hosts from an earlier CrowdSec release: this reports Nginx OUTDATED when
+# either pinned Resty runtime is missing, even if the Nginx version is current.
+lnmp upgrade plan
+lnmp --yes upgrade apply nginx
+
 # One host: log processor + LAPI + AppSec + Nginx bouncer.
+
 lnmp --yes crowdsec install --role standalone
 
 # Shared controller. An active default-deny UFW policy is required. Each
@@ -527,6 +536,11 @@ lnmp --yes crowdsec install --role controller --listen 10.0.0.5:8080 \
   --controller-node 10.0.0.8/32 \
   --controller-node 10.0.0.9/32
 ```
+The Nginx upgrade snapshots the complete Lua 5.1 runtime tree, reconciles only
+the project-managed CrowdSec include with the packaged Lua cjson path, and
+requires a stable replacement worker before retiring the old generation. A
+failure restores the prior binary, Nginx configuration, Lua libraries, and
+version state.
 
 For each node, generate one machine credential file and a bouncer key on the
 controller, transfer them over a secure channel, and keep each file mode 600:
@@ -614,6 +628,10 @@ Cloudflare hop; direct clients cannot supply a trusted `CF-Connecting-IP`.
 When proxy-only mode is active, the same transaction refreshes both live and
 reboot-persistent nftables sets or restores the previous Nginx and firewall
 state. Re-run it periodically to follow Cloudflare range changes.
+On a host already using proxy-only mode, the same update also replaces an
+older persistence unit, activates it, and installs the Nginx requirement
+ordering even when the official CIDR content has not changed.
+
 
 Authenticated Origin Pulls are opt-in per vhost:
 
@@ -679,6 +697,43 @@ verifies the unit's previous enabled/active state, and prints a root-only
 backup path. Inspect that backup and rerun cleanup after correcting
 Cloudflare/LAPI access; do not manually remove the local files until Worker
 routes have been removed.
+
+## Privileged systemd Integration Test
+
+The behavior tests under `tests/` isolate individual transactions. The
+privileged integration harness additionally installs the pinned Lua-enabled
+Nginx build and CrowdSec engine in an amd64 Ubuntu 24.04 container with real
+systemd and network administration privileges:
+
+```bash
+tests/integration/systemd/run.sh
+```
+
+The harness builds `tests/integration/systemd/Dockerfile`, starts PID 1 as
+systemd with a private cgroup namespace and network administration privileges,
+then verifies:
+
+- all five vhost security modes, shared CrowdSec decisions, ACME bypass, Hub
+  good-actor content, and operator allowlist persistence;
+- a real failed `nginx -t` activation and its retained vhost rollback record;
+- CrowdSec LAPI, AppSec/Hub collections, transactional rule updates, service
+  restart, and local operation without Cloudflare;
+- explicit Cloudflare real-IP opt-in, per-vhost AOP client authentication, and
+  persistent dedicated-listener nftables proxy-only policy.
+
+Docker must support `--privileged`, private cgroup namespaces, and
+`linux/amd64` execution. On ARM workstations Docker uses amd64 emulation
+because the repository-pinned CrowdSec engine is x86_64-only. The run downloads
+and builds pinned upstream sources and fetches current CrowdSec Hub and
+Cloudflare IP content, so it requires outbound HTTPS.
+
+`--privileged` is not a security boundary on native Linux. Run this harness in
+a disposable VM or disposable CI runner; Docker Desktop/OrbStack already place
+the daemon in a VM. The container uses Docker's private network and cgroup
+namespaces, does not publish ports, and does not intentionally modify the host
+firewall. Docker itself may create bridge/firewall state. Failed runs print
+bounded service diagnostics; set `LNMP_E2E_KEEP_CONTAINER=1` to retain the
+container, including its repository snapshot, for inspection.
 
 ## SSL Certificate Management
 

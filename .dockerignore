@@ -1,0 +1,14 @@
+**
+!install.sh
+!lnmp.conf
+!versions.conf
+!conf/
+!conf/**
+!lib/
+!lib/**
+!systemd/
+!systemd/**
+!tools/
+!tools/**
+!tests/
+!tests/**

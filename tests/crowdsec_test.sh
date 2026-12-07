@@ -186,9 +186,11 @@ mkdir -p "${BOUNCER_SOURCE}/lua-mod/lib/plugins/crowdsec" "${BOUNCER_SOURCE}/lua
 printf '%s\n' 'return {}' > "${BOUNCER_SOURCE}/lua-mod/lib/crowdsec.lua"
 printf '%s\n' 'ban' > "${BOUNCER_SOURCE}/lua-mod/templates/ban.html"
 printf '%s\n' 'captcha' > "${BOUNCER_SOURCE}/lua-mod/templates/captcha.html"
+mkdir -p "${TEST_TMP}/lua/5.1"
+: > "${TEST_TMP}/lua/5.1/cjson.so"
 # shellcheck disable=SC2218  # The sourced implementation is intentionally exercised before the local fake.
 _crowdsec_install_bouncer "$BOUNCER_SOURCE" 'https://lapi.example.com:8080' \
-    'abcdefghijklmnopqrstuvwxyz123456' 'http://127.0.0.1:7422'
+    'abcdefghijklmnopqrstuvwxyz123456' 'http://127.0.0.1:7422' "${TEST_TMP}/lua/5.1"
 assert_line 'API_URL=https://lapi.example.com:8080' "$CROWDSEC_BOUNCER_CONFIG" 'bouncer API URL'
 assert_line 'API_KEY=abcdefghijklmnopqrstuvwxyz123456' "$CROWDSEC_BOUNCER_CONFIG" 'bouncer key'
 assert_line 'MODE=stream' "$CROWDSEC_BOUNCER_CONFIG" 'stream mode'
@@ -199,6 +201,8 @@ grep -Fq 'mode == "observe"' "$CROWDSEC_ENFORCEMENT_FILE" || fail 'observe bypas
 grep -Fq '/.well-known/acme-challenge/' "$CROWDSEC_ENFORCEMENT_FILE" || fail 'ACME bypass missing'
 grep -Fq "crowdsec-nginx-bouncer/${CROWDSEC_NGINX_BOUNCER_VER}" \
     "$CROWDSEC_ENFORCEMENT_FILE" || fail 'bouncer version missing'
+grep -Fq "lua_package_cpath '${TEST_TMP}/lua/5.1/?.so;;';" \
+    "$CROWDSEC_ENFORCEMENT_FILE" || fail 'lua-cjson module path missing'
 
 mkdir -p "${TEST_TMP}/fake-bin"
 cat > "${TEST_TMP}/fake-bin/curl" <<'EOF'
@@ -404,6 +408,7 @@ download_src() {
 }
 _crowdsec_install_preflight() { return 0; }
 _crowdsec_install_dependencies() { return 0; }
+_crowdsec_lua_cjson_dir() { printf '%s\n' "${TEST_TMP}/lua/5.1"; }
 # shellcheck disable=SC2329  # Invoked by crowdsec_install in its subshell.
 _crowdsec_install_engine_files() {
     printf '%s\n' engine-files >> "${TEST_TMP}/install-order"
@@ -419,6 +424,7 @@ _crowdsec_install_bouncer() {
 }
 record_installed_version() { return 0; }
 _crowdsec_verify_bouncer_key() { return 0; }
+_crowdsec_reload_nginx() { "$CROWDSEC_SYSTEMCTL" reload nginx; }
 tar() {
     local archive="$2" destination="$4"
     if [[ "$archive" = *nginx-bouncer* ]]; then

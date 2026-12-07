@@ -51,10 +51,10 @@ cloudflare_render_real_ip() {
     {
         printf '%s\n' '# Project-managed Cloudflare trusted proxy ranges.' \
             '# Source: https://www.cloudflare.com/ips/'
-        while IFS= read -r cidr; do
+        while IFS= read -r cidr || [[ -n "$cidr" ]]; do
             [[ -z "$cidr" ]] || printf 'set_real_ip_from %s;\n' "$cidr"
         done < "$ipv4_file"
-        while IFS= read -r cidr; do
+        while IFS= read -r cidr || [[ -n "$cidr" ]]; do
             [[ -z "$cidr" ]] || printf 'set_real_ip_from %s;\n' "$cidr"
         done < "$ipv6_file"
         printf '%s\n' 'real_ip_header CF-Connecting-IP;' 'real_ip_recursive off;'
@@ -76,8 +76,7 @@ _cloudflare_restore_real_ip() {
         return 1
     fi
     if "$nginx_bin" -t >/dev/null 2>&1 \
-            && "$systemctl_bin" reload nginx \
-            && "$systemctl_bin" is-active --quiet nginx; then
+            && nginx_reload_wait "$systemctl_bin"; then
         printf 'rolled-back\n' > "${backup_dir}/status"
         printf 'Cloudflare real-IP update rolled back. Backup: %s\n' "$backup_dir" >&2
         return 0
@@ -153,7 +152,8 @@ cloudflare_real_ip_update() (
     if (( rc == 0 )); then cloudflare_validate_cidrs "$ipv4_tmp" "$ipv6_tmp" || rc=$?; fi
     if (( rc == 0 )); then cloudflare_render_real_ip "$ipv4_tmp" "$ipv6_tmp" "$rendered" || rc=$?; fi
     (( rc == 0 )) || return "$rc"
-    if [[ -f "$target" ]] && cmp -s -- "$target" "$rendered"; then
+    if [[ -f "$target" ]] && cmp -s -- "$target" "$rendered" \
+            && (( ${#proxy_states[@]} == 0 )); then
         printf 'Cloudflare real-IP ranges are already current.\n'
         return 0
     fi
@@ -175,8 +175,7 @@ cloudflare_real_ip_update() (
     mutation=1
     mv -- "$rendered" "$target" \
         && "$CLOUDFLARE_NGINX_BIN" -t >/dev/null 2>&1 \
-        && "$CLOUDFLARE_SYSTEMCTL" reload nginx \
-        && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet nginx \
+        && nginx_reload_wait "$CLOUDFLARE_SYSTEMCTL" \
         || return "$EX_TEMPFAIL"
     if (( ${#proxy_states[@]} > 0 )); then
         _cloudflare_proxy_apply "${proxy_states[@]}" \
@@ -309,8 +308,7 @@ _cloudflare_restore_aop() {
         return 1
     fi
     if "$CLOUDFLARE_NGINX_BIN" -t >/dev/null 2>&1 \
-            && "$CLOUDFLARE_SYSTEMCTL" reload nginx \
-            && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet nginx; then
+            && nginx_reload_wait "$CLOUDFLARE_SYSTEMCTL"; then
         printf 'rolled-back\n' > "${backup_dir}/status"
         printf 'Cloudflare AOP update rolled back. Backup: %s\n' "$backup_dir" >&2
         return 0
@@ -457,8 +455,7 @@ cloudflare_aop_set() (
     fi
     mv -- "$temp" "$vhost" \
         && "$CLOUDFLARE_NGINX_BIN" -t >/dev/null 2>&1 \
-        && "$CLOUDFLARE_SYSTEMCTL" reload nginx \
-        && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet nginx \
+        && nginx_reload_wait "$CLOUDFLARE_SYSTEMCTL" \
         || return "$EX_TEMPFAIL"
     if [[ "$action" = disable ]]; then rm -f -- "$ca_target" || return 1; fi
     printf 'completed\n' > "${backup_dir}/status"
@@ -814,6 +811,8 @@ if len(listeners) != len(set(listeners)):
 lines = []
 if table_exists == "1":
     lines.append("delete table inet lnmp_cloudflare_proxy")
+elif table_exists == "replace":
+    lines.append("destroy table inet lnmp_cloudflare_proxy")
 lines.extend([
     "table inet lnmp_cloudflare_proxy {",
     "  set cloudflare_v4 { type ipv4_addr; flags interval; elements = { " + ", ".join(map(str, v4)) + " } }",
@@ -878,7 +877,7 @@ _cloudflare_proxy_persist() {
     local rules_temp='' service_temp='' nft_path rc=0
     local -a listeners=("$@")
     if (( ${#listeners[@]} == 0 )); then
-        "$CLOUDFLARE_SYSTEMCTL" disable lnmp-cloudflare-proxy >/dev/null 2>&1 || true
+        "$CLOUDFLARE_SYSTEMCTL" disable --now lnmp-cloudflare-proxy >/dev/null 2>&1 || true
         rm -f -- "$CLOUDFLARE_PROXY_RULES_FILE" "$CLOUDFLARE_PROXY_SERVICE"
         "$CLOUDFLARE_SYSTEMCTL" daemon-reload
         return $?
@@ -892,7 +891,7 @@ _cloudflare_proxy_persist() {
         || return 1
     service_temp=$(mktemp "$(dirname "$CLOUDFLARE_PROXY_SERVICE")/.cloudflare-proxy-service.XXXXXX") \
         || { rm -f -- "$rules_temp"; return 1; }
-    _cloudflare_proxy_render "$rules_temp" 0 "${listeners[@]}" || rc=$?
+    _cloudflare_proxy_render "$rules_temp" replace "${listeners[@]}" || rc=$?
     if (( rc == 0 )); then
         sed -e "s|{{NFT}}|${nft_path}|g" \
             -e "s|{{RULES}}|${CLOUDFLARE_PROXY_RULES_FILE}|g" \
@@ -910,7 +909,7 @@ _cloudflare_proxy_persist() {
     rm -f -- "$rules_temp" "$service_temp"
     if (( rc == 0 )); then
         "$CLOUDFLARE_SYSTEMCTL" daemon-reload \
-            && "$CLOUDFLARE_SYSTEMCTL" enable lnmp-cloudflare-proxy \
+            && "$CLOUDFLARE_SYSTEMCTL" enable --now lnmp-cloudflare-proxy \
             || rc=$?
     fi
     (( rc == 0 )) || return "$EX_TEMPFAIL"
@@ -1049,10 +1048,11 @@ cloudflare_proxy_inspect() {
         cloudflare_proxy_validate_vhosts "$listener" || return $?
     done
     "$CLOUDFLARE_SYSTEMCTL" is-enabled --quiet lnmp-cloudflare-proxy \
+        && "$CLOUDFLARE_SYSTEMCTL" is-active --quiet lnmp-cloudflare-proxy \
         || return "$EX_UNAVAILABLE"
     expected=$(mktemp) || return 1
     live=$(mktemp) || { rm -f -- "$expected"; return 1; }
-    _cloudflare_proxy_render "$expected" 0 "${states[@]}" || rc=$?
+    _cloudflare_proxy_render "$expected" replace "${states[@]}" || rc=$?
     if (( rc == 0 )); then
         cmp -s -- "$expected" "$CLOUDFLARE_PROXY_RULES_FILE" || rc=1
     fi

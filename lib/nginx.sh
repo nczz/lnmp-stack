@@ -118,6 +118,8 @@ install_nginx() {
         [[ "${Enable_Nginx_Lua}" = 'y' ]] && {
             record_installed_version LUAJIT "$LUAJIT_VER"
             record_installed_version LUA_NGINX_MODULE "$LUA_NGINX_MODULE_VER"
+            record_installed_version LUA_RESTY_CORE "$LUA_RESTY_CORE_VER"
+            record_installed_version LUA_RESTY_LRUCACHE "$LUA_RESTY_LRUCACHE_VER"
             record_installed_version NGX_DEVEL_KIT "$NGX_DEVEL_KIT_VER"
         }
     fi
@@ -160,19 +162,35 @@ _install_jemalloc() {
 _install_nginx_lua_deps() {
     download_src "LuaJIT" "$LUAJIT_URL" "$LUAJIT_SHA256"
     download_src "lua-nginx-module" "$LUA_NGINX_MODULE_URL" "$LUA_NGINX_MODULE_SHA256"
+    download_src "lua-resty-core" "$LUA_RESTY_CORE_URL" "$LUA_RESTY_CORE_SHA256"
+    download_src "lua-resty-lrucache" "$LUA_RESTY_LRUCACHE_URL" "$LUA_RESTY_LRUCACHE_SHA256"
     download_src "ngx_devel_kit" "$NGX_DEVEL_KIT_URL" "$NGX_DEVEL_KIT_SHA256"
-    # Build LuaJIT
+    # Build LuaJIT.
     cd "$LNMP_SOURCE_CACHE_ROOT" || die "Cannot enter source directory"
-    tar zxf "v${LUAJIT_VER}.tar.gz"
+    tar zxf "v${LUAJIT_VER}.tar.gz" || die "Cannot extract LuaJIT ${LUAJIT_VER}"
     cd "luajit2-${LUAJIT_VER}" || die "Cannot enter LuaJIT source directory"
-    make -j"$(nproc)" PREFIX=/usr/local
-    make install PREFIX=/usr/local
-    ldconfig
+    make -j"$(nproc)" PREFIX=/usr/local || die "Cannot build LuaJIT ${LUAJIT_VER}"
+    make install PREFIX=/usr/local || die "Cannot install LuaJIT ${LUAJIT_VER}"
+    ldconfig || die "Cannot refresh the runtime linker cache after LuaJIT installation"
 
-    # Extract modules
+    # Install the Lua libraries required at worker startup.
     cd "$LNMP_SOURCE_CACHE_ROOT" || die "Cannot enter source directory"
-    tar zxf "v${LUA_NGINX_MODULE_VER}.tar.gz"
-    tar zxf "v${NGX_DEVEL_KIT_VER}.tar.gz"
+    tar zxf "v${LUA_RESTY_CORE_VER}.tar.gz" \
+        || die "Cannot extract lua-resty-core ${LUA_RESTY_CORE_VER}"
+    make -C "lua-resty-core-${LUA_RESTY_CORE_VER}" install \
+        PREFIX=/usr/local LUA_LIB_DIR=/usr/local/share/lua/5.1 \
+        || die "Cannot install lua-resty-core ${LUA_RESTY_CORE_VER}"
+    tar zxf "v${LUA_RESTY_LRUCACHE_VER}.tar.gz" \
+        || die "Cannot extract lua-resty-lrucache ${LUA_RESTY_LRUCACHE_VER}"
+    make -C "lua-resty-lrucache-${LUA_RESTY_LRUCACHE_VER}" install \
+        PREFIX=/usr/local LUA_LIB_DIR=/usr/local/share/lua/5.1 \
+        || die "Cannot install lua-resty-lrucache ${LUA_RESTY_LRUCACHE_VER}"
+
+    # Extract Nginx build modules.
+    tar zxf "v${LUA_NGINX_MODULE_VER}.tar.gz" \
+        || die "Cannot extract lua-nginx-module ${LUA_NGINX_MODULE_VER}"
+    tar zxf "v${NGX_DEVEL_KIT_VER}.tar.gz" \
+        || die "Cannot extract ngx_devel_kit ${NGX_DEVEL_KIT_VER}"
 }
 
 _provision_service_logs() {

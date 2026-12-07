@@ -175,7 +175,9 @@ _crowdsec_render_service() {
 }
 
 _crowdsec_run_cscli() {
-    timeout --signal=TERM --kill-after=5s 120s \
+    local timeout_seconds="${CROWDSEC_CSCLI_TIMEOUT_SECONDS:-120}"
+    [[ "$timeout_seconds" =~ ^[1-9][0-9]*$ ]] || return "$EX_USAGE"
+    timeout --signal=TERM --kill-after=5s "${timeout_seconds}s" \
         "$CSCLI_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" "$@" </dev/null
 }
 
@@ -288,7 +290,7 @@ _crowdsec_install_engine_files() {
     install -m 0755 "${release_dir}/cmd/crowdsec-cli/cscli" "$CSCLI_BIN" || return 1
 
     cp -a "${release_dir}/config/patterns" "$CROWDSEC_CONFIG_DIR/" || return 1
-    for file in simulation.yaml console.yaml online_api_credentials.yaml local_api_credentials.yaml; do
+    for file in simulation.yaml console.yaml online_api_credentials.yaml; do
         install -m 0600 "${release_dir}/config/${file}" "${CROWDSEC_CONFIG_DIR}/${file}" \
             || return 1
     done
@@ -316,15 +318,41 @@ _crowdsec_install_engine_files() {
 }
 
 _crowdsec_install_hub() {
-    _crowdsec_run_cscli hub update || return "$EX_TEMPFAIL"
-    _crowdsec_run_cscli collections install crowdsecurity/nginx \
-        crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules \
-        crowdsecurity/whitelist-good-actors || return "$EX_TEMPFAIL"
+    local collection
+    local -a collections=(
+        crowdsecurity/nginx
+        crowdsecurity/appsec-virtual-patching
+        crowdsecurity/appsec-generic-rules
+        crowdsecurity/whitelist-good-actors
+    )
+    CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
+        || return "$EX_TEMPFAIL"
+    for collection in "${collections[@]}"; do
+        CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 \
+            _crowdsec_run_cscli collections install "$collection" \
+            || return "$EX_TEMPFAIL"
+    done
 }
 
+_crowdsec_lua_cjson_dir() {
+    lua_cjson_51_dir
+}
+
+_crowdsec_reload_nginx() {
+    nginx_reload_wait "$CROWDSEC_SYSTEMCTL" nginx \
+        "${CROWDSEC_NGINX_PID_FILE:-}" \
+        "${CROWDSEC_PROC_ROOT:-/proc}" \
+        "${CROWDSEC_RELOAD_WAIT_SECONDS:-15}"
+}
+
+
 _crowdsec_install_bouncer() {
-    local source_dir="$1" api_url="$2" key="$3" appsec="$4"
+    local source_dir="$1" api_url="$2" key="$3" appsec="$4" lua_cjson_dir="$5"
     local config_dir enforcement_dir
+    [[ -f "${lua_cjson_dir}/cjson.so" ]] || {
+        printf 'Lua cjson module is unavailable: %s/cjson.so\n' "$lua_cjson_dir" >&2
+        return "$EX_UNAVAILABLE"
+    }
     config_dir=$(dirname "$CROWDSEC_BOUNCER_CONFIG") || return 1
     enforcement_dir=$(dirname "$CROWDSEC_ENFORCEMENT_FILE") || return 1
 
@@ -369,7 +397,8 @@ APPSEC_DROP_UNREADABLE_BODY=false
 SSL_VERIFY=true
 EOF
     chmod 0600 "$CROWDSEC_BOUNCER_CONFIG" || return 1
-    sed "s|{{BOUNCER_VERSION}}|${CROWDSEC_NGINX_BOUNCER_VER}|g" \
+    sed -e "s|{{BOUNCER_VERSION}}|${CROWDSEC_NGINX_BOUNCER_VER}|g" \
+        -e "s|{{LUA_CJSON_DIR}}|${lua_cjson_dir}|g" \
         "${cur_dir}/conf/nginx/crowdsec_enforcement.conf" > "$CROWDSEC_ENFORCEMENT_FILE" \
         || return 1
     chmod 0644 "$CROWDSEC_ENFORCEMENT_FILE" || return 1
@@ -643,7 +672,7 @@ crowdsec_install() (
     shift 5
     local controller_nodes=("$@")
     local archive release_tmp='' release_dir bouncer_tmp='' bouncer_dir key api_url rc=0
-    local credential_tmp='' machine_snapshot='' bouncer_snapshot=''
+    local credential_tmp='' machine_snapshot='' bouncer_snapshot='' lua_cjson_dir=''
     local firewall_state='' mutation_started=0 firewall_started=0 committed=0
 
     # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
@@ -721,6 +750,7 @@ crowdsec_install() (
         return "$EX_UNAVAILABLE"
     }
     _crowdsec_install_dependencies || return $?
+    lua_cjson_dir=$(_crowdsec_lua_cjson_dir) || return $?
 
     mutation_started=1
     if [[ "$role" = controller ]]; then
@@ -760,12 +790,11 @@ crowdsec_install() (
     fi
     if (( rc == 0 )); then
         _crowdsec_install_bouncer "$bouncer_dir" "$api_url" "$key" \
-            'http://127.0.0.1:7422' || rc=$?
+            'http://127.0.0.1:7422' "$lua_cjson_dir" || rc=$?
     fi
     if (( rc == 0 )); then
         if "$CROWDSEC_NGINX_BIN" -t \
-                && "$CROWDSEC_SYSTEMCTL" reload nginx \
-                && "$CROWDSEC_SYSTEMCTL" is-active --quiet nginx; then
+                && _crowdsec_reload_nginx; then
             rc=0
         else
             rc=$?
@@ -856,8 +885,10 @@ crowdsec_rules_update() (
     cp -a "$CROWDSEC_DATA_DIR" "${backup_dir}/data" || return 1
     export CROWDSEC_RULES_OWNER_PID="$BASHPID"
     mutation_started=1
-    _crowdsec_run_cscli hub update || return "$EX_TEMPFAIL"
-    _crowdsec_run_cscli hub upgrade || return "$EX_TEMPFAIL"
+    CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
+        || return "$EX_TEMPFAIL"
+    CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub upgrade \
+        || return "$EX_TEMPFAIL"
     "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
         || return "$EX_TEMPFAIL"
     "$CROWDSEC_SYSTEMCTL" start crowdsec || return "$EX_TEMPFAIL"

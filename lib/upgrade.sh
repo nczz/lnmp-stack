@@ -206,6 +206,15 @@ _upgrade_requires_explicit_review() {
     esac
 }
 
+_upgrade_nginx_lua_runtime_current() {
+    local root="${LNMP_NGINX_LUA_SHARE_DIR:-/usr/local/share/lua/5.1}"
+    [[ "${Enable_Nginx_Lua:-n}" = y ]] || return 0
+    [[ "$(_upgrade_state_or_empty LUA_RESTY_CORE)" = "$LUA_RESTY_CORE_VER" \
+        && "$(_upgrade_state_or_empty LUA_RESTY_LRUCACHE)" = "$LUA_RESTY_LRUCACHE_VER" \
+        && -f "${root}/resty/core.lua" \
+        && -f "${root}/resty/lrucache.lua" ]]
+}
+
 _upgrade_component_status() {
     local component="$1" installed target status openssl_installed
     installed=$(_upgrade_runtime_version "$component")
@@ -222,9 +231,12 @@ _upgrade_component_status() {
         status=REVIEW
     fi
 
-    if [[ "$component" = nginx && "$status" = CURRENT && "${Enable_Nginx_Openssl:-n}" = y ]]; then
-        openssl_installed=$(_upgrade_state_or_empty OPENSSL)
-        [[ "$openssl_installed" = "$OPENSSL_TARGET_LABEL" ]] || status=OUTDATED
+    if [[ "$component" = nginx && "$status" = CURRENT ]]; then
+        if [[ "${Enable_Nginx_Openssl:-n}" = y ]]; then
+            openssl_installed=$(_upgrade_state_or_empty OPENSSL)
+            [[ "$openssl_installed" = "$OPENSSL_TARGET_LABEL" ]] || status=OUTDATED
+        fi
+        _upgrade_nginx_lua_runtime_current || status=OUTDATED
     elif [[ "$component" = php && "$status" = CURRENT ]]; then
         _upgrade_php_security_hardened || status=OUTDATED
         _upgrade_generated_phpinfo_absent || status=OUTDATED
@@ -1428,20 +1440,39 @@ upgrade_adopt() {
 
 _upgrade_backup_nginx_runtime_libs() {
     local backup_root="$1" path
+    local lib_root="${LNMP_NGINX_RUNTIME_LIB_DIR:-/usr/local/lib}"
+    local lua_root="${LNMP_NGINX_LUA_SHARE_DIR:-/usr/local/share/lua/5.1}"
     mkdir -p "${backup_root}/nginx-runtime-libs"
     shopt -s nullglob
-    for path in /usr/local/lib/libjemalloc.so* /usr/local/lib/libluajit*.so*; do
+    for path in "${lib_root}"/libjemalloc.so* "${lib_root}"/libluajit*.so*; do
         cp -a "$path" "${backup_root}/nginx-runtime-libs/" \
             || die "Cannot back up Nginx runtime library: ${path}"
     done
     shopt -u nullglob
+    if [[ -d "$lua_root" ]]; then
+        cp -a "$lua_root" "${backup_root}/nginx-lua-share" \
+            || die "Cannot back up Nginx Lua runtime: ${lua_root}"
+        printf 'present\n' > "${backup_root}/nginx-lua-share.state"
+    else
+        printf 'absent\n' > "${backup_root}/nginx-lua-share.state"
+    fi
 }
 
 _upgrade_restore_nginx_runtime_libs() {
     local backup_root="$1"
+    local lib_root="${LNMP_NGINX_RUNTIME_LIB_DIR:-/usr/local/lib}"
+    local lua_root="${LNMP_NGINX_LUA_SHARE_DIR:-/usr/local/share/lua/5.1}" state=''
     [[ -d "${backup_root}/nginx-runtime-libs" ]] || return 0
-    rm -f /usr/local/lib/libjemalloc.so* /usr/local/lib/libluajit*.so*
-    cp -a "${backup_root}/nginx-runtime-libs/." /usr/local/lib/
+    rm -f "${lib_root}"/libjemalloc.so* "${lib_root}"/libluajit*.so*
+    cp -a "${backup_root}/nginx-runtime-libs/." "$lib_root/"
+    if [[ -f "${backup_root}/nginx-lua-share.state" ]]; then
+        read -r state < "${backup_root}/nginx-lua-share.state"
+        rm -rf -- "$lua_root"
+        if [[ "$state" = present ]]; then
+            mkdir -p "$(dirname "$lua_root")"
+            cp -a "${backup_root}/nginx-lua-share" "$lua_root"
+        fi
+    fi
     ldconfig
 }
 _upgrade_nginx_validate_redundant_ssl_on_file() {
@@ -1591,6 +1622,29 @@ _upgrade_restore_config_tree() {
 }
 
 
+_upgrade_nginx_reconcile_crowdsec_lua() {
+    local enforcement="${LNMP_NGINX_CONF_DIR:-/usr/local/nginx/conf}/security/enforcement.d/crowdsec.conf"
+    local bouncer="${CROWDSEC_BOUNCER_CONFIG:-/etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf}"
+    local cjson_dir temp
+    [[ -e "$enforcement" || -L "$enforcement" ]] || return 0
+    [[ -f "$enforcement" && ! -L "$enforcement" \
+        && -f "$bouncer" && ! -L "$bouncer" ]] || return "$EX_UNAVAILABLE"
+    cjson_dir=$(lua_cjson_51_dir) || return $?
+    temp=$(mktemp "${enforcement}.upgrade.XXXXXX") || return 1
+    if ! sed -e "s|{{BOUNCER_VERSION}}|${CROWDSEC_NGINX_BOUNCER_VER}|g" \
+            -e "s|{{LUA_CJSON_DIR}}|${cjson_dir}|g" \
+            "${cur_dir}/conf/nginx/crowdsec_enforcement.conf" > "$temp"; then
+        rm -f -- "$temp"
+        return 1
+    fi
+    chmod 0644 "$temp"
+    if cmp -s -- "$temp" "$enforcement"; then
+        rm -f -- "$temp"
+        return 0
+    fi
+    mv -f -- "$temp" "$enforcement"
+}
+
 _upgrade_nginx() {
     local backup_root backup_bin live_bin candidate old_live pid_file active_config active_manifest
     local old_pid new_pid='' activated=0 old_workers_stopped=0 old_shutdown_started=0
@@ -1628,6 +1682,11 @@ _upgrade_nginx() {
         _upgrade_restore_config_tree "${backup_root}/nginx-conf" /usr/local/nginx/conf || true
         _upgrade_mark_backup "$backup_root" rolled-back
         die "Nginx legacy SSL configuration cannot be migrated safely; no binary was changed."
+    fi
+    if ! _upgrade_nginx_reconcile_crowdsec_lua; then
+        _upgrade_restore_config_tree "${backup_root}/nginx-conf" /usr/local/nginx/conf || true
+        _upgrade_mark_backup "$backup_root" rolled-back
+        die "CrowdSec Lua runtime configuration cannot be reconciled safely; no binary was changed."
     fi
     active_config="${backup_root}/nginx-conf-active"
     _upgrade_backup_config /usr/local/nginx/conf "$active_config"
@@ -1670,6 +1729,8 @@ _upgrade_nginx() {
                         [[ "${Enable_Nginx_Lua}" = y ]] && {
                             record_installed_version LUAJIT "$LUAJIT_VER"
                             record_installed_version LUA_NGINX_MODULE "$LUA_NGINX_MODULE_VER"
+                            record_installed_version LUA_RESTY_CORE "$LUA_RESTY_CORE_VER"
+                            record_installed_version LUA_RESTY_LRUCACHE "$LUA_RESTY_LRUCACHE_VER"
                             record_installed_version NGX_DEVEL_KIT "$NGX_DEVEL_KIT_VER"
                         }
                         _upgrade_mark_backup "$backup_root" completed

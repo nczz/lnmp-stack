@@ -28,6 +28,22 @@ All notable changes to this project are documented in this file.
   restore all Hub-managed configuration and data during rule rollback, expose
   guarded orphan-AOP recovery, and refuse vhost deletion until managed
   Cloudflare state is removed.
+- Install the pinned `lua-resty-core` and `lua-resty-lrucache` runtime
+  dependencies required by Lua-enabled Nginx, wire the packaged Lua 5.1 cjson
+  module into the bouncer, and classify an otherwise-current Nginx as outdated
+  when those runtimes need reconciliation.
+- Snapshot and restore the complete Lua runtime during Nginx upgrades,
+  reconcile the managed CrowdSec include for existing hosts, and require a
+  stable replacement worker—not a cache helper—before committing Nginx
+  security changes.
+- Preserve the final non-newline-terminated Cloudflare CIDR in generated
+  trusted-proxy and nftables sets. Reconcile unchanged existing proxy-only
+  state, replace persistent rules atomically, keep the firewall unit active,
+  and make Nginx require successful firewall activation.
+- Add an amd64 Ubuntu 24.04 privileged integration harness that exercises real
+  systemd services, Nginx/Lua, CrowdSec decisions and Hub updates, vhost
+  rollback, AOP, and persistent nftables filtering in private container
+  namespaces.
 
 ## v1.7.40 — 2026-12-04
 

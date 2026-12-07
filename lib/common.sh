@@ -444,6 +444,97 @@ composer_version() {
     fi
 }
 
+# Nginx may not expose process titles under containers/emulation. Workers keep
+# the master's TCP listen sockets; cache manager/loader helpers close them.
+_nginx_worker_children() {
+    local master="$1" proc_root="${2:-/proc}" pid inode target children net_file fd
+    local children_file="${proc_root}/${master}/task/${master}/children"
+    local -A listening_sockets=()
+    [[ -r "$children_file" ]] || return 1
+    for net_file in "${proc_root}/net/tcp" "${proc_root}/net/tcp6"; do
+        [[ -r "$net_file" ]] || continue
+        while read -r inode; do
+            [[ "$inode" =~ ^[0-9]+$ ]] && listening_sockets["$inode"]=1
+        done < <(awk 'NR > 1 && $4 == "0A" { print $10 }' "$net_file")
+    done
+    (( ${#listening_sockets[@]} > 0 )) || return 1
+    read -r children < "$children_file"
+    for pid in $children; do
+        [[ -d "${proc_root}/${pid}/fd" ]] || continue
+        for fd in "${proc_root}/${pid}/fd/"*; do
+            target=$(readlink "$fd" 2>/dev/null) || continue
+            case "$target" in
+                'socket:['*']')
+                    inode="${target#socket:[}"
+                    inode="${inode%]}"
+                    if [[ -n "${listening_sockets[$inode]:-}" ]]; then
+                        printf '%s ' "$pid"
+                        break
+                    fi
+                    ;;
+            esac
+        done
+    done
+    return 0
+}
+
+# Reload Nginx and prove that the same systemd-owned master retained a new
+# worker generation. Successful signal delivery alone does not prove workers
+# accepted runtime initialization.
+nginx_reload_wait() {
+    local systemctl_bin="$1" service="${2:-nginx}" pid_file="${3:-}"
+    local proc_root="${4:-/proc}" wait_seconds="${5:-15}"
+    local master current before after pid deadline retry_at retried=0
+    [[ "$wait_seconds" =~ ^[1-9][0-9]*$ ]] || return 1
+    if [[ -n "$pid_file" ]]; then
+        [[ -s "$pid_file" ]] || return 1
+        read -r master < "$pid_file"
+    else
+        master=$("$systemctl_bin" show --property MainPID --value "$service") || return 1
+    fi
+    [[ "$master" =~ ^[1-9][0-9]*$ && -d "${proc_root}/${master}" ]] || return 1
+    before=" $(_nginx_worker_children "$master" "$proc_root") "
+    "$systemctl_bin" reload "$service" || return 1
+    deadline=$((SECONDS + wait_seconds))
+    retry_at=$((SECONDS + 5))
+    while (( SECONDS < deadline )); do
+        "$systemctl_bin" is-active --quiet "$service" || return 1
+        if [[ -n "$pid_file" ]]; then
+            read -r current < "$pid_file" || return 1
+        else
+            current=$("$systemctl_bin" show --property MainPID --value "$service") || return 1
+        fi
+        [[ "$current" = "$master" ]] || return 1
+        after=$(_nginx_worker_children "$master" "$proc_root") || return 1
+        for pid in $after; do
+            if [[ "$before" != *" ${pid} "* ]]; then
+                sleep 1
+                after=" $(_nginx_worker_children "$master" "$proc_root") "
+                [[ "$after" == *" ${pid} "* ]] && return 0
+            fi
+        done
+        if (( retried == 0 && SECONDS >= retry_at )); then
+            "$systemctl_bin" reload "$service" || return 1
+            retried=1
+        fi
+        sleep 1
+    done
+    printf 'Nginx reload did not produce a stable worker generation.\n' >&2
+    return 1
+}
+
+lua_cjson_51_dir() {
+    local module
+    module=$(dpkg-query -L lua-cjson 2>/dev/null \
+        | awk '/\/lua\/5\.1\/cjson\.so$/ { print; exit }') || return 1
+    [[ -n "$module" && -f "$module" ]] || {
+        printf 'The lua-cjson package does not provide a Lua 5.1 module.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    dirname "$module"
+}
+
+
 LNMP_STATE_DIR="${LNMP_STATE_DIR:-/var/lib/lnmp}"
 LNMP_VERSION_STATE="${LNMP_VERSION_STATE:-${LNMP_STATE_DIR}/installed-versions}"
 

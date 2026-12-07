@@ -10,7 +10,6 @@ Conflicts=shutdown.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart={{NFT}} -f {{RULES}}
-ExecStop=-{{NFT}} delete table inet lnmp_cloudflare_proxy
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -24,3 +23,4 @@ ReadOnlyPaths={{RULES}}
 
 [Install]
 WantedBy=multi-user.target
+RequiredBy=nginx.service

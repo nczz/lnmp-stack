@@ -1014,7 +1014,13 @@ declare -A RUNTIME=(
     [redis]=7.2.7
 )
 _upgrade_runtime_version() { printf '%s' "${RUNTIME[$1]:-}"; }
-_upgrade_state_or_empty() { printf '%s' "$OPENSSL_TARGET_LABEL"; }
+_upgrade_state_or_empty() {
+    case "$1" in
+        OPENSSL) printf '%s' "$OPENSSL_TARGET_LABEL" ;;
+        LUA_RESTY_CORE) printf '%s' "$LUA_RESTY_CORE_VER" ;;
+        LUA_RESTY_LRUCACHE) printf '%s' "$LUA_RESTY_LRUCACHE_VER" ;;
+    esac
+}
 _upgrade_php_security_hardened() { return 0; }
 _upgrade_generated_phpinfo_absent() { return 0; }
 assert_eq 8.3.37 "$(_upgrade_target_version php)" 'PHP 8.3 patch target'
@@ -1037,6 +1043,52 @@ assert_eq OUTDATED "$(_upgrade_component_status nginx)" 'v1.6 Nginx patch transi
 assert_eq OUTDATED "$(_upgrade_component_status php)" 'v1.6 PHP patch transition'
 assert_eq CURRENT "$(_upgrade_component_status db)" 'v1.6 MariaDB target'
 assert_eq OUTDATED "$(_upgrade_component_status redis)" 'v1.6 Redis patch transition'
+
+LNMP_NGINX_LUA_SHARE_DIR="${TEST_TMP}/nginx-lua-share"
+mkdir -p "${LNMP_NGINX_LUA_SHARE_DIR}/resty"
+: > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
+: > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/lrucache.lua"
+RUNTIME[nginx]="$NGINX_VER"
+assert_eq CURRENT "$(_upgrade_component_status nginx)" \
+    'current Lua-enabled Nginx runtime'
+rm -f "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
+assert_eq OUTDATED "$(_upgrade_component_status nginx)" \
+    'missing Lua runtime forces Nginx reconciliation'
+: > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
+
+LNMP_NGINX_RUNTIME_LIB_DIR="${TEST_TMP}/nginx-runtime-lib"
+LUA_RUNTIME_BACKUP="${TEST_TMP}/nginx-runtime-backup"
+mkdir -p "$LNMP_NGINX_RUNTIME_LIB_DIR" "${LNMP_NGINX_LUA_SHARE_DIR}/operator"
+printf '%s\n' old-luajit > "${LNMP_NGINX_RUNTIME_LIB_DIR}/libluajit-5.1.so"
+printf '%s\n' old-core > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
+printf '%s\n' operator > "${LNMP_NGINX_LUA_SHARE_DIR}/operator/custom.lua"
+_upgrade_backup_nginx_runtime_libs "$LUA_RUNTIME_BACKUP"
+printf '%s\n' new-luajit > "${LNMP_NGINX_RUNTIME_LIB_DIR}/libluajit-5.1.so"
+printf '%s\n' new-core > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
+rm -f "${LNMP_NGINX_LUA_SHARE_DIR}/operator/custom.lua"
+_upgrade_restore_nginx_runtime_libs "$LUA_RUNTIME_BACKUP"
+assert_eq old-luajit "$(cat "${LNMP_NGINX_RUNTIME_LIB_DIR}/libluajit-5.1.so")" \
+    'Nginx LuaJIT rollback'
+assert_eq old-core "$(cat "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua")" \
+    'Nginx Resty runtime rollback'
+assert_eq operator "$(cat "${LNMP_NGINX_LUA_SHARE_DIR}/operator/custom.lua")" \
+    'operator Lua runtime rollback'
+
+CROWDSEC_RECONCILE_ROOT="${TEST_TMP}/crowdsec-reconcile"
+LNMP_NGINX_CONF_DIR="${CROWDSEC_RECONCILE_ROOT}/nginx"
+CROWDSEC_BOUNCER_CONFIG="${CROWDSEC_RECONCILE_ROOT}/bouncer.conf"
+mkdir -p "${LNMP_NGINX_CONF_DIR}/security/enforcement.d" \
+    "${CROWDSEC_RECONCILE_ROOT}/cjson"
+: > "$CROWDSEC_BOUNCER_CONFIG"
+: > "${CROWDSEC_RECONCILE_ROOT}/cjson/cjson.so"
+printf '%s\n' '# legacy managed include' \
+    > "${LNMP_NGINX_CONF_DIR}/security/enforcement.d/crowdsec.conf"
+lua_cjson_51_dir() { printf '%s\n' "${CROWDSEC_RECONCILE_ROOT}/cjson"; }
+_upgrade_nginx_reconcile_crowdsec_lua
+grep -Fq "lua_package_cpath '${CROWDSEC_RECONCILE_ROOT}/cjson/?.so;;';" \
+    "${LNMP_NGINX_CONF_DIR}/security/enforcement.d/crowdsec.conf" \
+    || fail 'CrowdSec Lua cjson path was not reconciled'
+unset LNMP_NGINX_CONF_DIR CROWDSEC_BOUNCER_CONFIG
 
 # Exercise selection semantics without touching services or downloading builds.
 declare -A TEST_STATUS=()

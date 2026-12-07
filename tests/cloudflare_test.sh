@@ -165,6 +165,9 @@ esac
 EOF
 chmod +x "$CLOUDFLARE_NGINX_BIN" "$CLOUDFLARE_SYSTEMCTL" \
     "$CLOUDFLARE_CURL_BIN" "$CLOUDFLARE_NFT_BIN"
+nginx_reload_wait() {
+    "$1" reload "${2:-nginx}"
+}
 
 cat > "$FAKE_V4" <<'EOF'
 173.245.48.0/20
@@ -194,6 +197,8 @@ cat > "$FAKE_V6" <<'EOF'
 EOF
 cp "$FAKE_V4" "${TEST_TMP}/base-v4"
 cp "$FAKE_V6" "${TEST_TMP}/base-v6"
+truncate -s -1 "$FAKE_V4"
+truncate -s -1 "$FAKE_V6"
 
 cloudflare_real_ip_update > "${TEST_TMP}/update.out"
 assert_eq 22 "$(grep -c '^set_real_ip_from ' "$CLOUDFLARE_REAL_IP_FILE")" 'trusted range count'
@@ -201,6 +206,8 @@ assert_line 'real_ip_header CF-Connecting-IP;' "$CLOUDFLARE_REAL_IP_FILE" 'real 
 assert_line 'real_ip_recursive off;' "$CLOUDFLARE_REAL_IP_FILE" 'single trusted hop'
 cp "$CLOUDFLARE_REAL_IP_FILE" "${TEST_TMP}/known-good.conf"
 cloudflare_real_ip_inspect
+cp "${TEST_TMP}/base-v4" "$FAKE_V4"
+cp "${TEST_TMP}/base-v6" "$FAKE_V6"
 
 printf '%s\n' '8.8.8.0/24' >> "$FAKE_V4"
 printf '1\n' > "$FAKE_NGINX_FAIL_ONCE"
@@ -227,6 +234,7 @@ bash -c '
     source "$1/lib/common.sh"
     source "$1/lib/vhost_security.sh"
     source "$1/lib/cloudflare.sh"
+    nginx_reload_wait() { "$1" reload "${2:-nginx}"; }
     cloudflare_real_ip_update
 ' _ "$REPO_DIR" > "${TEST_TMP}/signal-real-ip.out" 2>&1
 rc=$?
@@ -269,6 +277,8 @@ cp "${CLOUDFLARE_VHOST_DIR}/edge.example.com.conf" "${TEST_TMP}/aop-original.con
 openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 365 \
     -subj '/CN=LNMP AOP Test CA' -addext 'basicConstraints=critical,CA:TRUE' \
     -keyout "${TEST_TMP}/aop-ca.key" -out "${TEST_TMP}/aop-ca.pem" >/dev/null 2>&1
+chmod 0600 "${TEST_TMP}/aop-ca.key"
+chmod 0644 "${TEST_TMP}/aop-ca.pem"
 ln -s "${TEST_TMP}/aop-ca.pem" "${TEST_TMP}/aop-ca-link.pem"
 set +e
 cloudflare_aop_set enable edge.example.com "${TEST_TMP}/aop-ca-link.pem" \
@@ -300,6 +310,7 @@ bash -c '
     source "$1/lib/common.sh"
     source "$1/lib/vhost_security.sh"
     source "$1/lib/cloudflare.sh"
+    nginx_reload_wait() { "$1" reload "${2:-nginx}"; }
     cloudflare_aop_set enable edge.example.com "$2"
 ' _ "$REPO_DIR" "${TEST_TMP}/aop-ca.pem" > "${TEST_TMP}/aop-signal.out" 2>&1
 rc=$?
@@ -457,7 +468,7 @@ assert_eq 64 "$rc" 'unmanaged proxy-only table refusal'
 assert_line 'operator-managed table' "$FAKE_NFT_RULESET" \
     'unmanaged proxy-only table preservation'
 rm -f "$FAKE_NFT_ACTIVE" "$FAKE_NFT_RULESET"
-printf 'TERM\tenable lnmp-cloudflare-proxy\n' > "$FAKE_SYSTEMCTL_SIGNAL_ONCE"
+printf 'TERM\tenable --now lnmp-cloudflare-proxy\n' > "$FAKE_SYSTEMCTL_SIGNAL_ONCE"
 set +e
 bash -c '
     source "$1/versions.conf"
@@ -477,7 +488,7 @@ assert_eq 0 "${#signal_states[@]}" 'proxy-only interrupted listener state count'
 [[ ! -e "$CLOUDFLARE_PROXY_SERVICE" ]] || fail 'proxy-only interruption left service'
 [[ ! -e "$CLOUDFLARE_PROXY_LIVE_SNAPSHOT" ]] || fail 'proxy-only interruption left snapshot'
 
-printf '%s\n' 'enable lnmp-cloudflare-proxy' > "$FAKE_SYSTEMCTL_FAIL_ONCE"
+printf '%s\n' 'enable --now lnmp-cloudflare-proxy' > "$FAKE_SYSTEMCTL_FAIL_ONCE"
 set +e
 cloudflare_proxy_enable 192.0.2.10:443 >/dev/null 2>&1
 rc=$?
@@ -504,9 +515,18 @@ grep -Fq 'ip daddr 192.0.2.10 tcp dport 443 drop' "$FAKE_NFT_RULESET" \
     || fail 'proxy-only catch-all drop missing'
 [[ -f "$CLOUDFLARE_PROXY_RULES_FILE" ]] || fail 'persistent proxy-only rules missing'
 [[ -f "$CLOUDFLARE_PROXY_SERVICE" ]] || fail 'persistent proxy-only service missing'
-grep -Fq 'delete table inet lnmp_cloudflare_proxy' "$CLOUDFLARE_PROXY_RULES_FILE" \
-    && fail 'persistent proxy-only rules require a pre-existing table'
+grep -Fq 'RequiredBy=nginx.service' "$CLOUDFLARE_PROXY_SERVICE" \
+    || fail 'persistent proxy-only service is not required by Nginx'
+grep -Fq 'destroy table inet lnmp_cloudflare_proxy' "$CLOUDFLARE_PROXY_RULES_FILE" \
+    || fail 'persistent proxy-only replacement is not atomic'
 [[ -f "$CLOUDFLARE_PROXY_LIVE_SNAPSHOT" ]] || fail 'proxy-only live snapshot missing'
+
+cp "${TEST_TMP}/base-v4" "$FAKE_V4"
+cp "${TEST_TMP}/base-v6" "$FAKE_V6"
+: > "$FAKE_SYSTEMCTL_LOG"
+cloudflare_real_ip_update > "${TEST_TMP}/proxy-reconcile.out"
+assert_line 'enable --now lnmp-cloudflare-proxy' "$FAKE_SYSTEMCTL_LOG" \
+    'unchanged real-IP update did not reconcile proxy-only persistence'
 
 set +e
 cloudflare_aop_set disable proxy.example.com >/dev/null 2>&1

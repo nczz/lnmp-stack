@@ -13,7 +13,7 @@ install_deps() {
     local pkgs=(
         build-essential gcc g++ make cmake autoconf automake patch
         pkg-config libtool bison re2c
-        wget curl ca-certificates gnupg lsb-release iproute2 iputils-ping
+        wget curl ca-certificates gnupg lsb-release iproute2 iputils-ping procps
         libxml2-dev libsqlite3-dev libcurl4-openssl-dev libpcre2-dev libicu-dev
         libpng-dev libjpeg-dev libwebp-dev libavif-dev
         libfreetype-dev libonig-dev libreadline-dev
@@ -126,7 +126,13 @@ net.ipv4.tcp_fastopen = 3
 vm.swappiness = 10
 fs.file-max = 655350
 EOF
-    sysctl -p /etc/sysctl.d/99-lnmp.conf 2>/dev/null
+    if ! sysctl -p /etc/sysctl.d/99-lnmp.conf 2>/dev/null; then
+        if systemd-detect-virt --container >/dev/null 2>&1; then
+            log_warn "Some host-level sysctl settings are unavailable inside this container."
+        else
+            return 1
+        fi
+    fi
 
     # Verify BBR
     if sysctl net.ipv4.tcp_congestion_control 2>/dev/null | grep -q bbr; then
@@ -146,8 +152,14 @@ setup_journald() {
 SystemMaxUse=100M
 SystemMaxFileSize=20M
 EOF
-    systemctl restart systemd-journald 2>/dev/null
-    journalctl --vacuum-size=20M 2>/dev/null
+    if ! systemctl restart systemd-journald 2>/dev/null; then
+        if systemd-detect-virt --container >/dev/null 2>&1; then
+            log_warn "Journald restart is unavailable inside this container."
+            return 0
+        fi
+        return 1
+    fi
+    journalctl --vacuum-size=20M 2>/dev/null || return 1
     log_ok "Journald limited to 100M total, 20M per file."
 }
 
