@@ -685,6 +685,7 @@ grep -Fq 'original files were restored' "${TEST_TMP}/rollback-output" \
     export ACME_HOME="${TEST_TMP}/acme-bootstrap/home"
     export ACME_BIN="${ACME_HOME}/acme.sh"
     export LNMP_SOURCE_CACHE_ROOT="${TEST_TMP}/acme-bootstrap/cache"
+    export LNMP_STATE_DIR="${TEST_TMP}/acme-bootstrap/state"
     source "${REPO_DIR}/tools/ssl.sh"
     mkdir -p "$LNMP_SOURCE_CACHE_ROOT" "${TEST_TMP}/acme-bootstrap/stage/acme.sh-${ACME_SH_VER}"
     cat > "${TEST_TMP}/acme-bootstrap/stage/acme.sh-${ACME_SH_VER}/acme.sh" <<'EOF'
@@ -715,5 +716,7 @@ EOF
     }
     _ensure_acme ''
     [[ -x "$ACME_BIN" ]] || fail 'dedicated-cache acme.sh bootstrap failed'
+    grep -Fqx "ACME_SH=${ACME_SH_VER}" "$LNMP_VERSION_STATE" \
+        || fail 'acme.sh bootstrap did not record the installed version'
 )
 printf 'ssl_test: PASS\n'

@@ -1141,6 +1141,10 @@ printf '%s\n' new-core > "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/resty-core.
 rm -f "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/operator/custom.lua"
 printf '%s\n' candidate > "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit-candidate"
 mkdir -p "${LNMP_NGINX_RUNTIME_PREFIX}/share/luajit-candidate"
+LDCONFIG_CALLS=0
+ldconfig() {
+    LDCONFIG_CALLS=$((LDCONFIG_CALLS + 1))
+}
 _upgrade_restore_nginx_runtime_libs "$LUA_RUNTIME_BACKUP"
 assert_eq old-luajit "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit-2.1")" \
     'Nginx LuaJIT executable rollback'
@@ -1164,6 +1168,8 @@ assert_eq unrelated "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/bin/operator-tool")" \
     || fail 'Nginx rollback retained a candidate LuaJIT executable'
 [[ ! -e "${LNMP_NGINX_RUNTIME_PREFIX}/share/luajit-candidate" ]] \
     || fail 'Nginx rollback retained candidate LuaJIT modules'
+assert_eq 1 "$LDCONFIG_CALLS" 'Nginx runtime rollback linker cache refresh'
+unset -f ldconfig
 
 CROWDSEC_RECONCILE_ROOT="${TEST_TMP}/crowdsec-reconcile"
 LNMP_NGINX_CONF_DIR="${CROWDSEC_RECONCILE_ROOT}/nginx"
