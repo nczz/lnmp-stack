@@ -14,10 +14,14 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Bash syntax
         run: |
-          bash -n install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh
+          bash -n install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh tests/integration/*/*.sh
       - name: ShellCheck
         run: |
-          shellcheck --severity=warning -x install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh
+          shellcheck --severity=warning -x install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh tests/integration/*/*.sh
+      - name: SBOM consistency
+        run: bash tests/sbom_test.sh
+      - name: Release-gate behavior
+        run: bash tests/release_gate_test.sh
       - name: Upgrade behavior
         run: bash tests/upgrade_test.sh
       - name: SSL behavior

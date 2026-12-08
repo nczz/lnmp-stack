@@ -46,22 +46,21 @@ clear error instead of installing an incompatible binary.
 | Software | Version | Install Method |
 |----------|---------|----------------|
 | Nginx | 1.30.8 | Compile |
-| LuaJIT | 2.1-20261117 | Compile with Lua-enabled Nginx (optional) |
-| lua-resty-core / lrucache | 0.1.34rc3 / 0.15 | Verified Lua runtime libraries (optional) |
+| LuaJIT / lua-nginx-module | 2.1-20261117 / 0.10.32rc8 | OpenResty-tested pair for Lua-enabled Nginx (optional) |
+| lua-resty-core / lrucache | 0.1.35rc3 / 0.15 | OpenResty-tested Lua runtime libraries (optional) |
 | OpenSSL | 3.5.10 | Embedded in Nginx |
 | MariaDB | 11.4.14 LTS | Official binary (default) |
 | MySQL | 8.4.13.1 LTS | Official binary (not supported on Ubuntu 26.04) |
 | PHP | 8.4.28 (fresh install) | Compile |
-| Redis | 8.12.0 | Compile (optional) |
+| Redis | 8.12.2 | Compile (optional; current upstream advisories block release) |
 | Memcached | 1.6.46 | Compile (optional) |
 | Composer | 2.11.3 | Verified PHAR |
-| WP-CLI | 2.12.0 | Verified PHAR |
+| WP-CLI | 3.0.1 | Verified PHAR |
 | acme.sh | 3.1.7 | Verified official tarball |
-| CrowdSec | 1.8.2 | Verified official x86_64 release (optional) |
+| CrowdSec | 1.8.3 | Verified official x86_64 release (optional) |
 | CrowdSec Nginx bouncer | 1.2.6 | Verified Lua remediation component (optional) |
-| CrowdSec Cloudflare Worker bouncer | 0.0.18 | Verified official amd64/arm64 release (optional) |
 
-The complete pinned security baseline was reviewed on **2026-12-03**. Nginx
+The direct-artifact security baseline was reviewed on **2026-12-08**. Nginx
 1.30.8 fixes CVE-2026-132779. The embedded OpenSSL 3.5.10 official release
 includes all 3.5-branch security fixes published through 2026-12-01, including
 the low-severity CVE-2026-120666 fix. Fresh installations use PHP 8.4.28.
@@ -69,6 +68,15 @@ Existing PHP 8.2, 8.3, 8.4, and 8.5 installations upgrade to the
 pinned latest patch in their current release series (8.2.36, 8.3.37, 8.4.28,
 and 8.5.13 respectively) rather than crossing a release-series boundary.
 Source archives and their SHA-256 digests are pinned in `versions.conf`.
+`SBOM.cdx.json` is the deterministic CycloneDX 1.6 inventory; CI verifies it
+against those pins. See [SECURITY.md](SECURITY.md) for scope and release gates.
+Redis remains optional and loopback-bound, but unresolved upstream advisories
+CVE-2026-25243, CVE-2026-23631, and CVE-2026-23479 block a new release until
+an upstream fixed artifact is available. Latest does not imply CVE-free.
+Formal tags and GitHub releases are created only by
+`.github/workflows/release.yml`, which regenerates a tag- and commit-identified
+SBOM, fails on every unresolved finding, then requires static, behavior,
+fresh-install, released-version upgrade, rollback, and systemd restart gates.
 
 PHP 8.4.28 contains the complete CVE-2026-115560 fix. LNMP continues to deploy
 `session.upload_progress.enabled=0` as defense in depth. Fresh installs do not
@@ -368,11 +376,12 @@ not rewrite active service or application files.
 `plan` compares runtime versions with `versions.conf`, checks the recorded
 OpenSSL patch-set marker for Nginx, and verifies the PHP upload-progress and
 public-`phpinfo.php` mitigations. Nginx, PHP, and database release-series
-changes plus Redis major-version changes are marked `REVIEW`; `outdated` never
-implicitly applies them. Explicitly selecting that component records the
-operator's approval and proceeds. The plan prints the actual PHP configuration
-and scan directories, active dynamic extension directives, and any unmanaged
-extension that would block a PHP replacement.
+changes, Redis major-version changes, and WP-CLI major-version changes are
+marked `REVIEW`; `outdated` never implicitly applies them. Explicitly
+selecting that component records the operator's approval and proceeds. The
+plan prints the actual PHP configuration and scan directories, active dynamic
+extension directives, and any unmanaged extension that would block a PHP
+replacement.
 
 Before downloading or compiling, `apply` rejects a service whose systemd
 `MainPID` does not execute the expected managed binary, invalid live
@@ -444,6 +453,29 @@ add that exact option to `Nginx_Modules_Options` in `lnmp.conf.local` first.
 Redis readiness checks honor the configured TCP port or Unix socket and treat
 an authentication challenge as proof that the server finished loading without
 exposing credentials.
+
+Service interruption contracts are component-specific:
+
+- Nginx uses a socket-preserving binary hot upgrade. New socket-bearing workers
+  must remain stable before old workers are retired. Existing connections may
+  drain for up to 120 seconds; overlong old-generation connections can be
+  terminated after that bound. A late rollback may require a brief restart.
+- PHP-FPM, Redis, Memcached, and database activation includes a bounded service
+  stop/restart even though compilation and staging happen before the stop.
+- Explicit `lnmp restart`, host restart, and reboot interrupt active
+  connections. CrowdSec or Hub failure remains fail-open at local Nginx.
+
+The privileged upgrade harness starts from the exact published v1.7.38 commit,
+keeps short requests and throttled transfers active across Nginx activation,
+compares operator configuration, vhosts, certificates, webroots, symlinks,
+modes, ownership, service overrides, and version state, injects a
+crash-looping-worker rollback fault on Ubuntu 24.04, and verifies a clean
+systemd shutdown/start. CI runs successful upgrades on Ubuntu 22.04, 24.04,
+and 26.04:
+
+```bash
+LNMP_UPGRADE_UBUNTU=24.04 tests/integration/upgrade/run.sh
+```
 
 Database upgrades require `/root/.my.cnf`. Before changing binaries, the
 command writes a compressed `--all-databases` logical dump under
@@ -673,9 +705,10 @@ preserving HTTP-01 renewal. Use a separate origin address for mixed Cloudflare
 and direct HTTPS workloads.
 
 Cloudflare's supported Workers Routes API cannot set or verify route fail-open
-behavior, and the pinned CrowdSec Worker bouncer cannot own the more-specific
-no-script exclusions required for HTTP-01 and per-vhost bypass modes. LNMP
-therefore does not automate CrowdSec Worker route deployment: doing so could
+behavior, and the retired legacy CrowdSec Worker bouncer cannot own the
+more-specific no-script exclusions required for HTTP-01 and per-vhost bypass
+modes. LNMP therefore does not automate CrowdSec Worker route deployment;
+doing so could
 block a mixed-policy vhost or turn a Worker failure/quota event into an origin
 outage. Shared decisions remain enforced by the local Nginx bouncer and
 standalone/controller/node LAPI topology. Cloudflare WAF policy remains
@@ -698,20 +731,22 @@ backup path. Inspect that backup and rerun cleanup after correcting
 Cloudflare/LAPI access; do not manually remove the local files until Worker
 routes have been removed.
 
-## Privileged systemd Integration Test
+## Privileged systemd Integration Tests
 
-The behavior tests under `tests/` isolate individual transactions. The
-privileged integration harness additionally installs the pinned Lua-enabled
-Nginx build and CrowdSec engine in an amd64 Ubuntu 24.04 container with real
-systemd and network administration privileges:
+The behavior tests under `tests/` isolate individual transactions. Two
+privileged integration harnesses exercise real services. The fresh-install
+harness installs the pinned Lua-enabled Nginx build and CrowdSec engine in an
+amd64 Ubuntu 24.04 container with real systemd and network privileges:
 
 ```bash
 tests/integration/systemd/run.sh
+LNMP_UPGRADE_UBUNTU=24.04 tests/integration/upgrade/run.sh
 ```
 
-The harness builds `tests/integration/systemd/Dockerfile`, starts PID 1 as
-systemd with a private cgroup namespace and network administration privileges,
-then verifies:
+The fresh-install harness builds `tests/integration/systemd/Dockerfile`; the
+upgrade harness builds `tests/integration/upgrade/Dockerfile`. Each starts PID
+1 as systemd with a private cgroup namespace and network privileges. Together
+they verify:
 
 - all five vhost security modes, shared CrowdSec decisions, ACME bypass, Hub
   good-actor content, and operator allowlist persistence;
@@ -720,12 +755,15 @@ then verifies:
   restart, and local operation without Cloudflare;
 - explicit Cloudflare real-IP opt-in, per-vhost AOP client authentication, and
   persistent dedicated-listener nftables proxy-only policy.
+- released-version Nginx hot-upgrade traffic continuity, complete operator-state
+  preservation, crash-loop rollback, and post-systemd-restart readiness.
 
 Docker must support `--privileged`, private cgroup namespaces, and
 `linux/amd64` execution. On ARM workstations Docker uses amd64 emulation
-because the repository-pinned CrowdSec engine is x86_64-only. The run downloads
-and builds pinned upstream sources and fetches current CrowdSec Hub and
-Cloudflare IP content, so it requires outbound HTTPS.
+because the repository-pinned CrowdSec engine is x86_64-only. The runs
+download and build pinned upstream sources, fetch the exact published upgrade
+fixture, and may fetch current CrowdSec Hub and Cloudflare IP content, so they
+require outbound HTTPS.
 
 `--privileged` is not a security boundary on native Linux. Run this harness in
 a disposable VM or disposable CI runner; Docker Desktop/OrbStack already place

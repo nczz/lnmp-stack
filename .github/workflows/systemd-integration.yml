@@ -1,8 +1,20 @@
 name: Privileged systemd integration
 
 on:
+  workflow_call:
   workflow_dispatch:
-
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - versions.conf
+      - lnmp.conf
+      - 'conf/**'
+      - 'lib/**'
+      - 'systemd/**'
+      - 'tools/**'
+      - 'tests/**'
+      - '.github/workflows/**'
 permissions:
   contents: read
 
@@ -15,6 +27,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Run privileged systemd and network integration
         run: tests/integration/systemd/run.sh
+
+  released-version-upgrade-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ubuntu: '22.04'
+            fault: '0'
+          - ubuntu: '24.04'
+            fault: '1'
+          - ubuntu: '26.04'
+            fault: '0'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Upgrade published release with live traffic and rollback checks
+        env:
+          LNMP_UPGRADE_UBUNTU: ${{ matrix.ubuntu }}
+          LNMP_UPGRADE_FAULT: ${{ matrix.fault }}
+        run: tests/integration/upgrade/run.sh

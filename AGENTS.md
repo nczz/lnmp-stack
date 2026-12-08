@@ -373,9 +373,10 @@ phpmyadmin (legacy vulnerable deployment removal only)
 `outdated` and `all` mean the same conservative operation: upgrade only
 installed patch-level components marked `OUTDATED`. They do not install
 missing optional components and do not apply items marked `REVIEW`.
-Nginx/PHP/database release-series transitions and Redis major-version
-transitions are marked `REVIEW`; automation must name those components
-explicitly after application compatibility has been assessed. A selected
+Nginx/PHP/database release-series transitions, Redis major-version transitions,
+and WP-CLI major-version transitions are marked `REVIEW`; automation must name
+those components explicitly after application compatibility has been
+assessed. A selected
 `AHEAD` component is rejected rather than downgraded.
 
 Every apply run MUST pass the pre-mutation service-ownership, native-config,

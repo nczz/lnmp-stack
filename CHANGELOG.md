@@ -2,7 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
-## v1.7.41 — 2026-12-04
+## Unreleased
+
+### Release Validation and Supply-chain Refresh
+
+- Add a deterministic CycloneDX 1.6 SBOM tied to every direct artifact in
+  `versions.conf`, CI consistency checks, explicit vulnerability findings, and
+  a fail-closed release policy. Redis advisories without an upstream fixed
+  release remain release blockers rather than being described as CVE-free.
+- Refresh Redis to 8.12.2, CrowdSec to 1.8.3, Swoole to 6.3.1, WP-CLI to
+  3.0.1, and the coherent OpenResty-tested lua-nginx-module 0.10.32rc8 /
+  lua-resty-core 0.1.35rc3 / NDK 0.3.6 set with new SHA-256 pins; keep the
+  WP-CLI major transition behind explicit `REVIEW`.
+- Add released-v1.7.38-to-candidate privileged upgrades on Ubuntu 22.04,
+  24.04, and 26.04 with active short and throttled transfers, full
+  operator-state comparison, clean systemd restart, and crash-looping-worker
+  rollback injection.
+- Require a socket-bearing Nginx replacement worker to retain the same PID
+  across health samples before retiring the old generation.
 
 ### Optional Cloudflare Edge Protection
 
@@ -45,11 +62,10 @@ All notable changes to this project are documented in this file.
   rollback, AOP, and persistent nftables filtering in private container
   namespaces.
 
-## v1.7.40 — 2026-12-04
 
 ### Optional Shared CrowdSec Protection
 
-- Add pinned CrowdSec 1.8.2 and Nginx bouncer 1.2.6 installation with
+- Add pinned CrowdSec 1.8.3 and Nginx bouncer 1.2.6 installation with
   standalone, controller, and node roles; Cloudflare remains optional.
 - Add virtual-patching AppSec, maintained good-actor content, per-vhost
   enforcement bypass, ACME exclusion, private-file credentials, status,
@@ -61,7 +77,6 @@ All notable changes to this project are documented in this file.
 - Refuse unsupported architectures, non-Lua Nginx, implicit recompilation, and
   existing unmanaged CrowdSec configuration instead of risking live services.
 
-## v1.7.39 — 2026-12-04
 
 ### Shared Per-vhost Security Policy
 

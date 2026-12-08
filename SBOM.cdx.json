@@ -1,0 +1,830 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "pkg:generic/nginx@1.30.8",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://nginx.org/download/nginx-1.30.8.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1"
+        }
+      ],
+      "name": "nginx",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "false"
+        }
+      ],
+      "purl": "pkg:generic/nginx@1.30.8",
+      "scope": "required",
+      "type": "application",
+      "version": "1.30.8"
+    },
+    {
+      "bom-ref": "pkg:generic/openssl@3.5.10",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+        }
+      ],
+      "name": "openssl",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "false"
+        }
+      ],
+      "purl": "pkg:generic/openssl@3.5.10",
+      "scope": "required",
+      "type": "library",
+      "version": "3.5.10"
+    },
+    {
+      "bom-ref": "pkg:generic/mysql@8.4.13.1",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13.1-linux-glibc2.28-x86_64.tar.xz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cd7a682ff3a42d41783d7df26e820e290a1a9b832d263e0ec446ae96bc7eb03d"
+        }
+      ],
+      "name": "mysql",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/mysql@8.4.13.1",
+      "scope": "optional",
+      "type": "application",
+      "version": "8.4.13.1"
+    },
+    {
+      "bom-ref": "pkg:generic/mariadb@11.4.14",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://downloads.mariadb.org/rest-api/mariadb/11.4.14/mariadb-11.4.14-linux-systemd-x86_64.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6fa13ea11d07a53ae4795c8c3736dc5aa99c2ef22ece754cff07363dc1faba0d"
+        }
+      ],
+      "name": "mariadb",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "false"
+        }
+      ],
+      "purl": "pkg:generic/mariadb@11.4.14",
+      "scope": "required",
+      "type": "application",
+      "version": "11.4.14"
+    },
+    {
+      "bom-ref": "pkg:generic/php-8.2@8.2.36",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://www.php.net/distributions/php-8.2.36.tar.xz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "df50a00d2b453096608bf2bd98a9fab9a3df8678a77b93011b65c3cfe9a018fa"
+        }
+      ],
+      "name": "php-8.2",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/php-8.2@8.2.36",
+      "scope": "optional",
+      "type": "application",
+      "version": "8.2.36"
+    },
+    {
+      "bom-ref": "pkg:generic/php-8.3@8.3.37",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://www.php.net/distributions/php-8.3.37.tar.xz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0237af84478b7a7649d3964153f1b8653d622550b846f56d63062de683fb86bb"
+        }
+      ],
+      "name": "php-8.3",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/php-8.3@8.3.37",
+      "scope": "optional",
+      "type": "application",
+      "version": "8.3.37"
+    },
+    {
+      "bom-ref": "pkg:generic/php-8.4@8.4.28",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://www.php.net/distributions/php-8.4.28.tar.xz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0c8ec360e5dd8154f270b2fd50cd44ecc824e6ee39c85f911312b80d4daecd72"
+        }
+      ],
+      "name": "php-8.4",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "false"
+        }
+      ],
+      "purl": "pkg:generic/php-8.4@8.4.28",
+      "scope": "required",
+      "type": "application",
+      "version": "8.4.28"
+    },
+    {
+      "bom-ref": "pkg:generic/php-8.5@8.5.13",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://www.php.net/distributions/php-8.5.13.tar.xz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f"
+        }
+      ],
+      "name": "php-8.5",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/php-8.5@8.5.13",
+      "scope": "optional",
+      "type": "application",
+      "version": "8.5.13"
+    },
+    {
+      "bom-ref": "pkg:generic/phpredis@6.3.0",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pecl.php.net/get/redis-6.3.0.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0d5141f634bd1db6c1ddcda053d25ecf2c4fc1c395430d534fd3f8d51dd7f0b5"
+        }
+      ],
+      "name": "phpredis",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/phpredis@6.3.0",
+      "scope": "optional",
+      "type": "library",
+      "version": "6.3.0"
+    },
+    {
+      "bom-ref": "pkg:generic/imagick@3.8.1",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pecl.php.net/get/imagick-3.8.1.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3a3587c0a524c17d0dad9673a160b90cd776e836838474e173b549ed864352ee"
+        }
+      ],
+      "name": "imagick",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/imagick@3.8.1",
+      "scope": "optional",
+      "type": "library",
+      "version": "3.8.1"
+    },
+    {
+      "bom-ref": "pkg:generic/apcu@5.1.28",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pecl.php.net/get/apcu-5.1.28.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf"
+        }
+      ],
+      "name": "apcu",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/apcu@5.1.28",
+      "scope": "optional",
+      "type": "library",
+      "version": "5.1.28"
+    },
+    {
+      "bom-ref": "pkg:generic/swoole@6.3.1",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pecl.php.net/get/swoole-6.3.1.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f0eec2603bb1a4225e3077f2e19eed70fc9b1ab11f595946553214ec917f4411"
+        }
+      ],
+      "name": "swoole",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/swoole@6.3.1",
+      "scope": "optional",
+      "type": "library",
+      "version": "6.3.1"
+    },
+    {
+      "bom-ref": "pkg:generic/php-memcached@3.4.0",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pecl.php.net/get/memcached-3.4.0.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c163434eb0da97c8f45c7ad41d979d381f8b81c49402b1b90b063987fb37972e"
+        }
+      ],
+      "name": "php-memcached",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/php-memcached@3.4.0",
+      "scope": "optional",
+      "type": "library",
+      "version": "3.4.0"
+    },
+    {
+      "bom-ref": "pkg:generic/php-imap@1.0.3",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://pecl.php.net/get/imap-1.0.3.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0c2c0b1f94f299004be996b85a424e3d11ff65ac0a3c980db3213289a4a3faaf"
+        }
+      ],
+      "name": "php-imap",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/php-imap@1.0.3",
+      "scope": "optional",
+      "type": "library",
+      "version": "1.0.3"
+    },
+    {
+      "bom-ref": "pkg:generic/redis@8.12.2",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://download.redis.io/releases/redis-8.12.2.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4e8d8d5d9922eff2357a1c091bf1dc88438c3cded5dd1a826b38d0a8dd667c00"
+        }
+      ],
+      "name": "redis",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/redis@8.12.2",
+      "scope": "optional",
+      "type": "application",
+      "version": "8.12.2"
+    },
+    {
+      "bom-ref": "pkg:generic/memcached@1.6.46",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://memcached.org/files/memcached-1.6.46.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a2a91689bfef6b773d7c7d4ddeaf9ceaf6b765e496fe62126db04c5251d0c33e"
+        }
+      ],
+      "name": "memcached",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/memcached@1.6.46",
+      "scope": "optional",
+      "type": "application",
+      "version": "1.6.46"
+    },
+    {
+      "bom-ref": "pkg:generic/crowdsec@1.8.3",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/crowdsecurity/crowdsec/releases/download/v1.8.3/crowdsec-release.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "276c7f6eebdc228f2ec5843daabfd0af6183dd7c4603a3033998c17fbb480aa3"
+        }
+      ],
+      "name": "crowdsec",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/crowdsec@1.8.3",
+      "scope": "optional",
+      "type": "application",
+      "version": "1.8.3"
+    },
+    {
+      "bom-ref": "pkg:generic/crowdsec-nginx-bouncer@1.2.6",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/crowdsecurity/cs-nginx-bouncer/releases/download/v1.2.6/crowdsec-nginx-bouncer.tgz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "17ea1e5a4805dd292263dd62a07409a9dfcbd4e9a4b62beca2c15abcda7227ae"
+        }
+      ],
+      "name": "crowdsec-nginx-bouncer",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/crowdsec-nginx-bouncer@1.2.6",
+      "scope": "optional",
+      "type": "library",
+      "version": "1.2.6"
+    },
+    {
+      "bom-ref": "pkg:generic/jemalloc@5.4.0",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/jemalloc/jemalloc/releases/download/5.4.0/jemalloc-5.4.0.tar.bz2"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "200776fac271093e7c2f21edd6d62657ecd2be578d9328633f2a86bfa6ef4f1d"
+        }
+      ],
+      "name": "jemalloc",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/jemalloc@5.4.0",
+      "scope": "optional",
+      "type": "library",
+      "version": "5.4.0"
+    },
+    {
+      "bom-ref": "pkg:generic/luajit2@2.1-20261117",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/openresty/luajit2/archive/refs/tags/v2.1-20261117.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dcc413a1bef46447cbd9172a38c02618c2bb9cb6b193c91d28ae197a347b693c"
+        }
+      ],
+      "name": "luajit2",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/luajit2@2.1-20261117",
+      "scope": "optional",
+      "type": "library",
+      "version": "2.1-20261117"
+    },
+    {
+      "bom-ref": "pkg:generic/lua-nginx-module@0.10.32rc8",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/openresty/lua-nginx-module/archive/refs/tags/v0.10.32rc8.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9ff1b6383ac72a6eb528baf7819164c8d5f93e74d98c1354a893b51fb6354be3"
+        }
+      ],
+      "name": "lua-nginx-module",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/lua-nginx-module@0.10.32rc8",
+      "scope": "optional",
+      "type": "library",
+      "version": "0.10.32rc8"
+    },
+    {
+      "bom-ref": "pkg:generic/lua-resty-core@0.1.35rc3",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/openresty/lua-resty-core/archive/refs/tags/v0.1.35rc3.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1f0ee96bd3a36786ab9b5f4b2d20a64708f411794577f7f742b83e3a1c7e2353"
+        }
+      ],
+      "name": "lua-resty-core",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/lua-resty-core@0.1.35rc3",
+      "scope": "optional",
+      "type": "library",
+      "version": "0.1.35rc3"
+    },
+    {
+      "bom-ref": "pkg:generic/lua-resty-lrucache@0.15",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v0.15.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8cf1a22e0d5b8f35cb0b2e14c58fcb3aa505a8fb6e956817f0cdb1f06593f072"
+        }
+      ],
+      "name": "lua-resty-lrucache",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/lua-resty-lrucache@0.15",
+      "scope": "optional",
+      "type": "library",
+      "version": "0.15"
+    },
+    {
+      "bom-ref": "pkg:generic/ngx-devel-kit@0.3.6",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/openresty/ngx_devel_kit/archive/refs/tags/v0.3.6.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e3438a71130b63760ac4accec9f77ac8f91ad8f778e1940b061e9ea83dd62fe7"
+        }
+      ],
+      "name": "ngx-devel-kit",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/ngx-devel-kit@0.3.6",
+      "scope": "optional",
+      "type": "library",
+      "version": "0.3.6"
+    },
+    {
+      "bom-ref": "pkg:generic/composer@2.11.3",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://getcomposer.org/download/2.11.3/composer.phar"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec"
+        }
+      ],
+      "name": "composer",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/composer@2.11.3",
+      "scope": "optional",
+      "type": "application",
+      "version": "2.11.3"
+    },
+    {
+      "bom-ref": "pkg:generic/wp-cli@3.0.1",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161"
+        }
+      ],
+      "name": "wp-cli",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/wp-cli@3.0.1",
+      "scope": "optional",
+      "type": "application",
+      "version": "3.0.1"
+    },
+    {
+      "bom-ref": "pkg:generic/docker-install@8ad27bd3ac871feabe62f1d926c4067800c1732f",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://raw.githubusercontent.com/docker/docker-install/8ad27bd3ac871feabe62f1d926c4067800c1732f/install.sh"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "77f623a9f23857ebc45a50e37696fc406e3a60bda4ef17399444f792ecf8895d"
+        }
+      ],
+      "name": "docker-install",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/docker-install@8ad27bd3ac871feabe62f1d926c4067800c1732f",
+      "scope": "optional",
+      "type": "application",
+      "version": "8ad27bd3ac871feabe62f1d926c4067800c1732f"
+    },
+    {
+      "bom-ref": "pkg:generic/acme.sh@3.1.7",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/acmesh-official/acme.sh/archive/refs/tags/3.1.7.tar.gz"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+        }
+      ],
+      "name": "acme.sh",
+      "properties": [
+        {
+          "name": "lnmp:install-optional",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:generic/acme.sh@3.1.7",
+      "scope": "optional",
+      "type": "application",
+      "version": "3.1.7"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "pkg:github/nczz/lnmp-stack@unreleased",
+      "name": "lnmp-stack",
+      "purl": "pkg:github/nczz/lnmp-stack@unreleased",
+      "type": "application",
+      "version": "unreleased"
+    },
+    "properties": [
+      {
+        "name": "lnmp:security-baseline-date",
+        "value": "2026-12-08"
+      },
+      {
+        "name": "lnmp:release-state",
+        "value": "unreleased"
+      },
+      {
+        "name": "lnmp:scope",
+        "value": "Direct pinned source and binary artifacts; host distribution packages are inventoried by the deployed OS."
+      }
+    ],
+    "timestamp": "2026-12-08T00:00:00Z"
+  },
+  "specVersion": "1.6",
+  "version": 1,
+  "vulnerabilities": [
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/redis@8.12.2"
+        }
+      ],
+      "analysis": {
+        "detail": "Malformed RESTORE payloads can corrupt memory; no fixed Redis release is published.",
+        "state": "exploitable"
+      },
+      "id": "CVE-2026-25243",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "high"
+        }
+      ],
+      "recommendation": "Do not expose Redis to untrusted networks; publish only after an upstream fixed release is pinned and verified.",
+      "source": {
+        "name": "GitHub Security Advisory",
+        "url": "https://github.com/redis/redis/security/advisories/GHSA-c8h9-259x-jff4"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/redis@8.12.2"
+        }
+      ],
+      "analysis": {
+        "detail": "Lua execution can trigger a use-after-free; no fixed Redis release is published.",
+        "state": "exploitable"
+      },
+      "id": "CVE-2026-23631",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Do not expose Redis to untrusted networks; publish only after an upstream fixed release is pinned and verified.",
+      "source": {
+        "name": "GitHub Security Advisory",
+        "url": "https://github.com/redis/redis/security/advisories/GHSA-8ghh-qpmp-7826"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/redis@8.12.2"
+        }
+      ],
+      "analysis": {
+        "detail": "Client unblocking can trigger a use-after-free; no fixed Redis release is published.",
+        "state": "exploitable"
+      },
+      "id": "CVE-2026-23479",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "high"
+        }
+      ],
+      "recommendation": "Do not expose Redis to untrusted networks; publish only after an upstream fixed release is pinned and verified.",
+      "source": {
+        "name": "GitHub Security Advisory",
+        "url": "https://github.com/redis/redis/security/advisories/GHSA-93m2-935m-8rj3"
+      }
+    }
+  ]
+}

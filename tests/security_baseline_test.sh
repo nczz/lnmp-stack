@@ -38,7 +38,7 @@ source "${REPO_DIR}/versions.conf"
 
 cur_dir="$REPO_DIR"
 LOG_FILE="${TEST_TMP}/test.log"
-[[ "$SECURITY_BASELINE_DATE" = '2026-12-03' ]] || fail 'security baseline review date is stale'
+[[ "$SECURITY_BASELINE_DATE" = '2026-12-08' ]] || fail 'security baseline review date is stale'
 [[ "$OPENSSL_VER" = '3.5.10' ]] || fail 'OpenSSL must use the official 3.5.10 security release'
 [[ "$OPENSSL_TARGET_LABEL" = "$OPENSSL_VER" ]] || fail 'official OpenSSL release must not use a patched target label'
 [[ ${#OPENSSL_PATCH_URLS[@]} -eq 0 ]] || fail 'official OpenSSL release must not carry downstream patches'

@@ -448,15 +448,27 @@ composer_version() {
 # the master's TCP listen sockets; cache manager/loader helpers close them.
 _nginx_worker_children() {
     local master="$1" proc_root="${2:-/proc}" pid inode target children net_file fd
+    local net_root="${proc_root}/${master}/net"
     local children_file="${proc_root}/${master}/task/${master}/children"
     local -A listening_sockets=()
     [[ -r "$children_file" ]] || return 1
-    for net_file in "${proc_root}/net/tcp" "${proc_root}/net/tcp6"; do
+    for net_file in "${net_root}/tcp" "${net_root}/tcp6"; do
         [[ -r "$net_file" ]] || continue
         while read -r inode; do
             [[ "$inode" =~ ^[0-9]+$ ]] && listening_sockets["$inode"]=1
         done < <(awk 'NR > 1 && $4 == "0A" { print $10 }' "$net_file")
     done
+    for net_file in "${net_root}/udp" "${net_root}/udp6"; do
+        [[ -r "$net_file" ]] || continue
+        while read -r inode; do
+            [[ "$inode" =~ ^[0-9]+$ ]] && listening_sockets["$inode"]=1
+        done < <(awk 'NR > 1 && $4 == "07" && $2 !~ /:0000$/ { print $10 }' "$net_file")
+    done
+    if [[ -r "${net_root}/unix" ]]; then
+        while read -r inode; do
+            [[ "$inode" =~ ^[0-9]+$ ]] && listening_sockets["$inode"]=1
+        done < <(awk 'NR > 1 && $4 == "00010000" { print $7 }' "${net_root}/unix")
+    fi
     (( ${#listening_sockets[@]} > 0 )) || return 1
     read -r children < "$children_file"
     for pid in $children; do

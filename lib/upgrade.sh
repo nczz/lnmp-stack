@@ -195,7 +195,7 @@ _upgrade_requires_explicit_review() {
             target_series=$(_upgrade_version_series "$target") || return 0
             [[ "$installed_series" != "$target_series" ]]
             ;;
-        redis)
+        redis|wp-cli)
             [[ "${installed%%.*}" =~ ^[0-9]+$ && "${target%%.*}" =~ ^[0-9]+$ ]] \
                 || return 0
             [[ "${installed%%.*}" != "${target%%.*}" ]]
@@ -592,9 +592,17 @@ _upgrade_wait_for_process_exit() {
     return 1
 }
 
-_upgrade_nginx_has_live_worker() {
-    local master_pid="$1"
-    pgrep -P "$master_pid" -f '^nginx: worker process$' >/dev/null 2>&1
+_upgrade_nginx_has_stable_worker() {
+    local master_pid="$1" proc_root="${LNMP_UPGRADE_PROC_ROOT:-/proc}"
+    local first second pid
+    first=$(_nginx_worker_children "$master_pid" "$proc_root") || return 1
+    [[ -n "${first//[[:space:]]/}" ]] || return 1
+    sleep 1
+    second=$(_nginx_worker_children "$master_pid" "$proc_root") || return 1
+    for pid in $first; do
+        [[ " $second " == *" $pid "* ]] && return 0
+    done
+    return 1
 }
 
 _upgrade_nginx_retire_old_master() {
@@ -604,7 +612,7 @@ _upgrade_nginx_retire_old_master() {
     kill -QUIT "$old_pid" || return 1
     if ! _upgrade_wait_for_process_exit "$old_pid"; then
         kill -0 "$new_pid" 2>/dev/null \
-            && _upgrade_nginx_has_live_worker "$new_pid" \
+            && _upgrade_nginx_has_stable_worker "$new_pid" \
             || return 1
         log_warn "Old Nginx master ${old_pid} exceeded the graceful drain timeout; terminating only the old generation."
         kill -TERM "$old_pid" || return 1
@@ -614,7 +622,7 @@ _upgrade_nginx_retire_old_master() {
         fi
     fi
     kill -0 "$new_pid" 2>/dev/null \
-        && _upgrade_nginx_has_live_worker "$new_pid"
+        && _upgrade_nginx_has_stable_worker "$new_pid"
 }
 _upgrade_recover_nginx_deleted_master() {
     local expected="$1" pid pid_file actual expected_real new_pid='' new_actual
@@ -1439,40 +1447,68 @@ upgrade_adopt() {
 }
 
 _upgrade_backup_nginx_runtime_libs() {
-    local backup_root="$1" path
-    local lib_root="${LNMP_NGINX_RUNTIME_LIB_DIR:-/usr/local/lib}"
-    local lua_root="${LNMP_NGINX_LUA_SHARE_DIR:-/usr/local/share/lua/5.1}"
-    mkdir -p "${backup_root}/nginx-runtime-libs"
+    local backup_root="$1" prefix path relative
+    local -a runtime_paths=()
+    prefix="${LNMP_NGINX_RUNTIME_PREFIX:-/usr/local}"
+    mkdir -p "${backup_root}/nginx-runtime-prefix"
     shopt -s nullglob
-    for path in "${lib_root}"/libjemalloc.so* "${lib_root}"/libluajit*.so*; do
-        cp -a "$path" "${backup_root}/nginx-runtime-libs/" \
-            || die "Cannot back up Nginx runtime library: ${path}"
-    done
+    runtime_paths=(
+        "${prefix}"/bin/luajit*
+        "${prefix}"/bin/jemalloc-config
+        "${prefix}"/bin/jemalloc.sh
+        "${prefix}"/bin/jeprof
+        "${prefix}"/include/luajit-*
+        "${prefix}"/include/jemalloc
+        "${prefix}"/lib/libluajit*
+        "${prefix}"/lib/libjemalloc*
+        "${prefix}"/lib/pkgconfig/luajit.pc
+        "${prefix}"/lib/pkgconfig/jemalloc.pc
+        "${prefix}"/share/luajit-*
+        "${prefix}"/share/lua/5.1
+        "${prefix}"/share/doc/jemalloc
+        "${prefix}"/share/man/man1/luajit.1
+        "${prefix}"/share/man/man3/jemalloc.3
+    )
     shopt -u nullglob
-    if [[ -d "$lua_root" ]]; then
-        cp -a "$lua_root" "${backup_root}/nginx-lua-share" \
-            || die "Cannot back up Nginx Lua runtime: ${lua_root}"
-        printf 'present\n' > "${backup_root}/nginx-lua-share.state"
-    else
-        printf 'absent\n' > "${backup_root}/nginx-lua-share.state"
-    fi
+    for path in "${runtime_paths[@]}"; do
+        [[ -e "$path" || -L "$path" ]] || continue
+        relative="${path#"${prefix}/"}"
+        mkdir -p "${backup_root}/nginx-runtime-prefix/$(dirname "$relative")"
+        cp -a -- "$path" "${backup_root}/nginx-runtime-prefix/${relative}" \
+            || die "Cannot back up Nginx runtime path: ${path}"
+    done
 }
 
 _upgrade_restore_nginx_runtime_libs() {
-    local backup_root="$1"
-    local lib_root="${LNMP_NGINX_RUNTIME_LIB_DIR:-/usr/local/lib}"
-    local lua_root="${LNMP_NGINX_LUA_SHARE_DIR:-/usr/local/share/lua/5.1}" state=''
-    [[ -d "${backup_root}/nginx-runtime-libs" ]] || return 0
-    rm -f "${lib_root}"/libjemalloc.so* "${lib_root}"/libluajit*.so*
-    cp -a "${backup_root}/nginx-runtime-libs/." "$lib_root/"
-    if [[ -f "${backup_root}/nginx-lua-share.state" ]]; then
-        read -r state < "${backup_root}/nginx-lua-share.state"
-        rm -rf -- "$lua_root"
-        if [[ "$state" = present ]]; then
-            mkdir -p "$(dirname "$lua_root")"
-            cp -a "${backup_root}/nginx-lua-share" "$lua_root"
-        fi
-    fi
+    local backup_root="$1" prefix path
+    local -a runtime_paths=()
+    prefix="${LNMP_NGINX_RUNTIME_PREFIX:-/usr/local}"
+    [[ -d "${backup_root}/nginx-runtime-prefix" ]] || return 0
+    shopt -s nullglob
+    runtime_paths=(
+        "${prefix}"/bin/luajit*
+        "${prefix}"/bin/jemalloc-config
+        "${prefix}"/bin/jemalloc.sh
+        "${prefix}"/bin/jeprof
+        "${prefix}"/include/luajit-*
+        "${prefix}"/include/jemalloc
+        "${prefix}"/lib/libluajit*
+        "${prefix}"/lib/libjemalloc*
+        "${prefix}"/lib/pkgconfig/luajit.pc
+        "${prefix}"/lib/pkgconfig/jemalloc.pc
+        "${prefix}"/share/luajit-*
+        "${prefix}"/share/lua/5.1
+        "${prefix}"/share/doc/jemalloc
+        "${prefix}"/share/man/man1/luajit.1
+        "${prefix}"/share/man/man3/jemalloc.3
+    )
+    shopt -u nullglob
+    for path in "${runtime_paths[@]}"; do
+        rm -rf -- "$path"
+    done
+    mkdir -p "$prefix"
+    cp -a "${backup_root}/nginx-runtime-prefix/." "$prefix/" \
+        || return 1
     ldconfig
 }
 _upgrade_nginx_validate_redundant_ssl_on_file() {
@@ -1707,17 +1743,17 @@ _upgrade_nginx() {
                 && new_pid=$(_upgrade_wait_for_nginx_new_master "$pid_file" "$old_pid") \
                 && [[ "$("$live_bin" -v 2>&1)" = "nginx version: nginx/${NGINX_VER}" ]] \
                 && kill -0 "$new_pid" 2>/dev/null \
-                && _upgrade_nginx_has_live_worker "$new_pid" \
+                && _upgrade_nginx_has_stable_worker "$new_pid" \
                 && "$live_bin" -t -p /usr/local/nginx/ -c conf/nginx.conf; then
                 kill -WINCH "$old_pid" && old_workers_stopped=1
                 sleep 2
                 if kill -0 "$new_pid" 2>/dev/null \
-                    && _upgrade_nginx_has_live_worker "$new_pid" \
+                    && _upgrade_nginx_has_stable_worker "$new_pid" \
                     && "$live_bin" -t -p /usr/local/nginx/ -c conf/nginx.conf; then
                     old_shutdown_started=1
                     if _upgrade_nginx_retire_old_master "$old_pid" "$new_pid" \
                         && kill -0 "$new_pid" 2>/dev/null \
-                        && _upgrade_nginx_has_live_worker "$new_pid"; then
+                        && _upgrade_nginx_has_stable_worker "$new_pid"; then
                         rm -f -- "$old_live"
                         ln -sf "$live_bin" /usr/bin/nginx
                         record_installed_version NGINX "$NGINX_VER"
@@ -1776,7 +1812,7 @@ _upgrade_nginx() {
     fi
     if [[ "$old_pid" =~ ^[1-9][0-9]*$ ]] \
         && kill -0 "$old_pid" 2>/dev/null \
-        && _upgrade_nginx_has_live_worker "$old_pid" \
+        && _upgrade_nginx_has_stable_worker "$old_pid" \
         && "$live_bin" -t -p /usr/local/nginx/ -c conf/nginx.conf >/dev/null 2>&1; then
         _upgrade_mark_backup "$backup_root" rolled-back
         _upgrade_rollback_ok Nginx "$backup_bin"

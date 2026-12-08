@@ -555,10 +555,14 @@ _upgrade_requires_explicit_review nginx 1.26.3 1.30.7 \
     || fail 'Nginx series transition must require review'
 _upgrade_requires_explicit_review redis 7.2.7 8.10.3 \
     || fail 'Redis major transition must require review'
+_upgrade_requires_explicit_review wp-cli 2.12.0 3.0.1 \
+    || fail 'WP-CLI major transition must require review'
 ! _upgrade_requires_explicit_review php 8.4.27 8.4.28 \
     || fail 'PHP patch upgrade must remain automatable'
 ! _upgrade_requires_explicit_review redis 8.10.1 8.10.3 \
     || fail 'Redis patch upgrade must remain automatable'
+! _upgrade_requires_explicit_review wp-cli 3.0.0 3.0.1 \
+    || fail 'WP-CLI patch upgrade must remain automatable'
 
 (
     _upgrade_php_config_root() { printf '/usr/local/php/etc'; }
@@ -617,6 +621,61 @@ unset -f systemctl
 unset LNMP_UPGRADE_PROC_ROOT LNMP_NGINX_PID_FILE
 
 (
+    proc_root="${TEST_TMP}/worker-proc"
+    mkdir -p \
+        "${proc_root}/202/task/202" \
+        "${proc_root}/202/net" \
+        "${proc_root}/301/fd"
+    printf '301\n' > "${proc_root}/202/task/202/children"
+    cat > "${proc_root}/202/net/udp" <<'EOF'
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:01BB 00000000:0000 07 00000000:00000000 00:00000000 00000000 0 0 777
+EOF
+    ln -s 'socket:[777]' "${proc_root}/301/fd/7"
+    assert_eq '301 ' "$(_nginx_worker_children 202 "$proc_root")" \
+        'Nginx worker discovery through a UDP listener'
+    rm -f "${proc_root}/202/net/udp" "${proc_root}/301/fd/7"
+    cat > "${proc_root}/202/net/unix" <<'EOF'
+Num       RefCount Protocol Flags    Type St Inode Path
+00000000: 00000002 00000000 00010000 0001 01 888 /tmp/nginx.sock
+EOF
+    ln -s 'socket:[888]' "${proc_root}/301/fd/8"
+    assert_eq '301 ' "$(_nginx_worker_children 202 "$proc_root")" \
+        'Nginx worker discovery through a Unix listener'
+) || exit 1
+
+(
+    counter="${TEST_TMP}/transient-worker-counter"
+    printf '0\n' > "$counter"
+    sleep() { :; }
+    _nginx_worker_children() {
+        local value
+        value=$(<"$counter")
+        value=$((value + 1))
+        printf '%s\n' "$value" > "$counter"
+        if (( value == 1 )); then
+            printf '301 '
+        else
+            printf '302 '
+        fi
+    }
+    if _upgrade_nginx_has_stable_worker 202; then
+        fail 'Nginx replacement health must reject a transient socket-bearing worker'
+    fi
+) || exit 1
+
+(
+    calls=0
+    sleep() { :; }
+    _nginx_worker_children() {
+        calls=$((calls + 1))
+        printf '301 '
+    }
+    _upgrade_nginx_has_stable_worker 202 \
+        || fail 'Nginx replacement health must accept a stable socket-bearing worker'
+) || exit 1
+
+(
     declare -a SIGNALS=()
     kill() {
         SIGNALS+=("$*")
@@ -625,7 +684,7 @@ unset LNMP_UPGRADE_PROC_ROOT LNMP_NGINX_PID_FILE
     _upgrade_wait_for_process_exit() {
         [[ "$1" = 101 ]]
     }
-    _upgrade_nginx_has_live_worker() {
+    _upgrade_nginx_has_stable_worker() {
         [[ "$1" = 202 ]]
     }
     _upgrade_nginx_retire_old_master 101 202 \
@@ -645,7 +704,7 @@ unset LNMP_UPGRADE_PROC_ROOT LNMP_NGINX_PID_FILE
         WAIT_CALLS=$((WAIT_CALLS + 1))
         ((WAIT_CALLS >= 2))
     }
-    _upgrade_nginx_has_live_worker() {
+    _upgrade_nginx_has_stable_worker() {
         [[ "$1" = 202 ]]
     }
     _upgrade_nginx_retire_old_master 101 202 \
@@ -664,7 +723,7 @@ unset LNMP_UPGRADE_PROC_ROOT LNMP_NGINX_PID_FILE
     _upgrade_wait_for_process_exit() {
         return 1
     }
-    _upgrade_nginx_has_live_worker() {
+    _upgrade_nginx_has_stable_worker() {
         return 1
     }
     if _upgrade_nginx_retire_old_master 101 202 >/dev/null 2>&1; then
@@ -1056,23 +1115,55 @@ assert_eq OUTDATED "$(_upgrade_component_status nginx)" \
     'missing Lua runtime forces Nginx reconciliation'
 : > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
 
-LNMP_NGINX_RUNTIME_LIB_DIR="${TEST_TMP}/nginx-runtime-lib"
+LNMP_NGINX_RUNTIME_PREFIX="${TEST_TMP}/nginx-runtime-prefix"
 LUA_RUNTIME_BACKUP="${TEST_TMP}/nginx-runtime-backup"
-mkdir -p "$LNMP_NGINX_RUNTIME_LIB_DIR" "${LNMP_NGINX_LUA_SHARE_DIR}/operator"
-printf '%s\n' old-luajit > "${LNMP_NGINX_RUNTIME_LIB_DIR}/libluajit-5.1.so"
-printf '%s\n' old-core > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
-printf '%s\n' operator > "${LNMP_NGINX_LUA_SHARE_DIR}/operator/custom.lua"
+mkdir -p \
+    "${LNMP_NGINX_RUNTIME_PREFIX}/bin" \
+    "${LNMP_NGINX_RUNTIME_PREFIX}/include/luajit-2.1" \
+    "${LNMP_NGINX_RUNTIME_PREFIX}/lib/pkgconfig" \
+    "${LNMP_NGINX_RUNTIME_PREFIX}/share/luajit-2.1/jit" \
+    "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/operator" \
+    "${LNMP_NGINX_RUNTIME_PREFIX}/share/man/man1"
+printf '%s\n' old-luajit > "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit-2.1"
+ln -s luajit-2.1 "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit"
+printf '%s\n' old-header > "${LNMP_NGINX_RUNTIME_PREFIX}/include/luajit-2.1/lua.h"
+printf '%s\n' old-library > "${LNMP_NGINX_RUNTIME_PREFIX}/lib/libluajit-5.1.so"
+printf '%s\n' old-pkgconfig > "${LNMP_NGINX_RUNTIME_PREFIX}/lib/pkgconfig/luajit.pc"
+printf '%s\n' old-jit > "${LNMP_NGINX_RUNTIME_PREFIX}/share/luajit-2.1/jit/init.lua"
+printf '%s\n' old-core > "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/resty-core.lua"
+printf '%s\n' operator > "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/operator/custom.lua"
+printf '%s\n' old-manual > "${LNMP_NGINX_RUNTIME_PREFIX}/share/man/man1/luajit.1"
+printf '%s\n' unrelated > "${LNMP_NGINX_RUNTIME_PREFIX}/bin/operator-tool"
 _upgrade_backup_nginx_runtime_libs "$LUA_RUNTIME_BACKUP"
-printf '%s\n' new-luajit > "${LNMP_NGINX_RUNTIME_LIB_DIR}/libluajit-5.1.so"
-printf '%s\n' new-core > "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua"
-rm -f "${LNMP_NGINX_LUA_SHARE_DIR}/operator/custom.lua"
+printf '%s\n' new-luajit > "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit-2.1"
+printf '%s\n' new-header > "${LNMP_NGINX_RUNTIME_PREFIX}/include/luajit-2.1/lua.h"
+printf '%s\n' new-core > "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/resty-core.lua"
+rm -f "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/operator/custom.lua"
+printf '%s\n' candidate > "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit-candidate"
+mkdir -p "${LNMP_NGINX_RUNTIME_PREFIX}/share/luajit-candidate"
 _upgrade_restore_nginx_runtime_libs "$LUA_RUNTIME_BACKUP"
-assert_eq old-luajit "$(cat "${LNMP_NGINX_RUNTIME_LIB_DIR}/libluajit-5.1.so")" \
-    'Nginx LuaJIT rollback'
-assert_eq old-core "$(cat "${LNMP_NGINX_LUA_SHARE_DIR}/resty/core.lua")" \
+assert_eq old-luajit "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit-2.1")" \
+    'Nginx LuaJIT executable rollback'
+assert_eq old-header "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/include/luajit-2.1/lua.h")" \
+    'Nginx LuaJIT headers rollback'
+assert_eq old-library "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/lib/libluajit-5.1.so")" \
+    'Nginx LuaJIT library rollback'
+assert_eq old-pkgconfig "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/lib/pkgconfig/luajit.pc")" \
+    'Nginx LuaJIT pkg-config rollback'
+assert_eq old-jit "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/share/luajit-2.1/jit/init.lua")" \
+    'Nginx LuaJIT modules rollback'
+assert_eq old-core "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/resty-core.lua")" \
     'Nginx Resty runtime rollback'
-assert_eq operator "$(cat "${LNMP_NGINX_LUA_SHARE_DIR}/operator/custom.lua")" \
+assert_eq operator "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/share/lua/5.1/operator/custom.lua")" \
     'operator Lua runtime rollback'
+assert_eq old-manual "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/share/man/man1/luajit.1")" \
+    'Nginx LuaJIT manual rollback'
+assert_eq unrelated "$(cat "${LNMP_NGINX_RUNTIME_PREFIX}/bin/operator-tool")" \
+    'unrelated local executable preservation'
+[[ ! -e "${LNMP_NGINX_RUNTIME_PREFIX}/bin/luajit-candidate" ]] \
+    || fail 'Nginx rollback retained a candidate LuaJIT executable'
+[[ ! -e "${LNMP_NGINX_RUNTIME_PREFIX}/share/luajit-candidate" ]] \
+    || fail 'Nginx rollback retained candidate LuaJIT modules'
 
 CROWDSEC_RECONCILE_ROOT="${TEST_TMP}/crowdsec-reconcile"
 LNMP_NGINX_CONF_DIR="${CROWDSEC_RECONCILE_ROOT}/nginx"

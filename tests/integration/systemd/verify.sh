@@ -302,8 +302,9 @@ EOF
     systemctl list-dependencies nginx --plain --no-pager \
         | grep -Fq lnmp-cloudflare-proxy.service \
         || fail 'Nginx does not require the proxy-only firewall service'
-    nft list table inet lnmp_cloudflare_proxy \
-        | grep -Fq "ip daddr $origin_ip tcp dport 443 drop" \
+    proxy_live=$(nft list table inet lnmp_cloudflare_proxy) \
+        || fail 'proxy-only nftables table is missing'
+    grep -Fq "ip daddr $origin_ip tcp dport 443 drop" <<< "$proxy_live" \
         || fail 'proxy-only nftables drop rule is missing'
     set +e
     curl --noproxy '*' --resolve "edge.e2e.test:443:$origin_ip" \
@@ -337,9 +338,10 @@ EOF
     set -e
     (( invalid_proxy_rc != 0 )) \
         || fail 'proxy-only service accepted malformed persistent rules'
-    nft list table inet lnmp_cloudflare_proxy \
-        | grep -Fq "ip daddr $origin_ip tcp dport 443 drop" \
+    proxy_live=$(nft list table inet lnmp_cloudflare_proxy) \
         || fail 'failed proxy-only restart removed the known-good live table'
+    grep -Fq "ip daddr $origin_ip tcp dport 443 drop" <<< "$proxy_live" \
+        || fail 'failed proxy-only restart changed the known-good live table'
     mv /tmp/lnmp-e2e-proxy-rules /etc/lnmp/cloudflare-proxy.nft
     systemctl restart lnmp-cloudflare-proxy
     systemctl start nginx
