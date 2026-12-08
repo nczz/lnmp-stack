@@ -764,8 +764,8 @@
         }
       ],
       "analysis": {
-        "detail": "Malformed RESTORE payloads can corrupt memory; no fixed Redis release is published.",
-        "state": "exploitable"
+        "detail": "Redis OSS/CE fixed this issue in 8.6.3 and later release lines; the pinned Redis 8.12.2 release is not affected.",
+        "state": "not_affected"
       },
       "id": "CVE-2026-25243",
       "ratings": [
@@ -774,10 +774,10 @@
           "severity": "high"
         }
       ],
-      "recommendation": "Do not expose Redis to untrusted networks; publish only after an upstream fixed release is pinned and verified.",
+      "recommendation": "Remain on Redis 8.12.2 or a later security release.",
       "source": {
-        "name": "GitHub Security Advisory",
-        "url": "https://github.com/redis/redis/security/advisories/GHSA-c8h9-259x-jff4"
+        "name": "Redis Security Advisory",
+        "url": "https://redis.io/blog/security-advisory-cve202623479-cve202625243-cve-2026-25588-cve202625589-cve-2026-23631"
       }
     },
     {
@@ -787,8 +787,8 @@
         }
       ],
       "analysis": {
-        "detail": "Lua execution can trigger a use-after-free; no fixed Redis release is published.",
-        "state": "exploitable"
+        "detail": "Redis OSS/CE fixed this issue in 8.6.3 and later release lines; the pinned Redis 8.12.2 release is not affected.",
+        "state": "not_affected"
       },
       "id": "CVE-2026-23631",
       "ratings": [
@@ -797,10 +797,10 @@
           "severity": "medium"
         }
       ],
-      "recommendation": "Do not expose Redis to untrusted networks; publish only after an upstream fixed release is pinned and verified.",
+      "recommendation": "Remain on Redis 8.12.2 or a later security release.",
       "source": {
-        "name": "GitHub Security Advisory",
-        "url": "https://github.com/redis/redis/security/advisories/GHSA-8ghh-qpmp-7826"
+        "name": "Redis Security Advisory",
+        "url": "https://redis.io/blog/security-advisory-cve202623479-cve202625243-cve-2026-25588-cve202625589-cve-2026-23631"
       }
     },
     {
@@ -810,8 +810,8 @@
         }
       ],
       "analysis": {
-        "detail": "Client unblocking can trigger a use-after-free; no fixed Redis release is published.",
-        "state": "exploitable"
+        "detail": "Redis OSS/CE fixed this issue in 8.6.3 and later release lines; the pinned Redis 8.12.2 release is not affected.",
+        "state": "not_affected"
       },
       "id": "CVE-2026-23479",
       "ratings": [
@@ -820,10 +820,10 @@
           "severity": "high"
         }
       ],
-      "recommendation": "Do not expose Redis to untrusted networks; publish only after an upstream fixed release is pinned and verified.",
+      "recommendation": "Remain on Redis 8.12.2 or a later security release.",
       "source": {
-        "name": "GitHub Security Advisory",
-        "url": "https://github.com/redis/redis/security/advisories/GHSA-93m2-935m-8rj3"
+        "name": "Redis Security Advisory",
+        "url": "https://redis.io/blog/security-advisory-cve202623479-cve202625243-cve-2026-25588-cve202625589-cve-2026-23631"
       }
     }
   ]

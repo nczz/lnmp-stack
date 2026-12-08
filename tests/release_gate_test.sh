@@ -13,9 +13,14 @@ fail() {
 cat > "${TEST_TMP}/safe.json" <<'EOF'
 {
   "metadata": {"component": {"version": "v9.9.9"}},
-  "vulnerabilities": [
-    {"id": "CVE-TEST", "analysis": {"state": "not_affected"}}
-  ]
+  "vulnerabilities": [{
+    "id": "CVE-TEST",
+    "source": {"url": "https://example.invalid/advisory"},
+    "analysis": {
+      "state": "not_affected",
+      "detail": "The pinned release is outside the affected version range."
+    }
+  }]
 }
 EOF
 python3 "${REPO_DIR}/tools/check-release-security.py" \
@@ -32,6 +37,22 @@ EOF
 if python3 "${REPO_DIR}/tools/check-release-security.py" \
     "${TEST_TMP}/blocked.json" --expected-version v9.9.9 >/dev/null 2>&1; then
     fail 'release gate accepted an exploitable vulnerability'
+fi
+cat > "${TEST_TMP}/unsupported-claim.json" <<'EOF'
+{
+  "metadata": {"component": {"version": "v9.9.9"}},
+  "vulnerabilities": [{
+    "id": "CVE-UNSUPPORTED",
+    "analysis": {
+      "state": "not_affected",
+      "detail": "Claim without a source."
+    }
+  }]
+}
+EOF
+if python3 "${REPO_DIR}/tools/check-release-security.py" \
+    "${TEST_TMP}/unsupported-claim.json" --expected-version v9.9.9 >/dev/null 2>&1; then
+    fail 'release gate accepted an unsupported not_affected claim'
 fi
 if python3 "${REPO_DIR}/tools/check-release-security.py" \
     "${TEST_TMP}/safe.json" --expected-version v9.9.8 >/dev/null 2>&1; then

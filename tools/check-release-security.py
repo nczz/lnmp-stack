@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 PASSING_STATES = {"resolved", "resolved_with_pedigree", "false_positive", "not_affected"}
+EVIDENCE_STATES = {"resolved_with_pedigree", "false_positive", "not_affected"}
 
 
 def main() -> int:
@@ -29,8 +30,15 @@ def main() -> int:
 
     for vulnerability in bom.get("vulnerabilities", []):
         state = vulnerability.get("analysis", {}).get("state", "unresolved")
+        identifier = vulnerability.get("id", "unknown")
         if state not in PASSING_STATES:
-            failures.append(f"{vulnerability.get('id', 'unknown')}: {state}")
+            failures.append(f"{identifier}: {state}")
+            continue
+        if state in EVIDENCE_STATES:
+            detail = vulnerability.get("analysis", {}).get("detail", "").strip()
+            source_url = vulnerability.get("source", {}).get("url", "")
+            if not detail or not source_url.startswith("https://"):
+                failures.append(f"{identifier}: {state} lacks HTTPS source evidence")
 
     if failures:
         print("Release blocked by SBOM policy:", file=sys.stderr)

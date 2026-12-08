@@ -52,7 +52,7 @@ clear error instead of installing an incompatible binary.
 | MariaDB | 11.4.14 LTS | Official binary (default) |
 | MySQL | 8.4.13.1 LTS | Official binary (not supported on Ubuntu 26.04) |
 | PHP | 8.4.28 (fresh install) | Compile |
-| Redis | 8.12.2 | Compile (optional; current upstream advisories block release) |
+| Redis | 8.12.2 | Compile (optional; pinned security release) |
 | Memcached | 1.6.46 | Compile (optional) |
 | Composer | 2.11.3 | Verified PHAR |
 | WP-CLI | 3.0.1 | Verified PHAR |
@@ -60,23 +60,24 @@ clear error instead of installing an incompatible binary.
 | CrowdSec | 1.8.3 | Verified official x86_64 release (optional) |
 | CrowdSec Nginx bouncer | 1.2.6 | Verified Lua remediation component (optional) |
 
-The direct-artifact security baseline was reviewed on **2026-12-08**. Nginx
-1.30.8 fixes CVE-2026-132779. The embedded OpenSSL 3.5.10 official release
-includes all 3.5-branch security fixes published through 2026-12-01, including
-the low-severity CVE-2026-120666 fix. Fresh installations use PHP 8.4.28.
-Existing PHP 8.2, 8.3, 8.4, and 8.5 installations upgrade to the
-pinned latest patch in their current release series (8.2.36, 8.3.37, 8.4.28,
-and 8.5.13 respectively) rather than crossing a release-series boundary.
-Source archives and their SHA-256 digests are pinned in `versions.conf`.
-`SBOM.cdx.json` is the deterministic CycloneDX 1.6 inventory; CI verifies it
-against those pins. See [SECURITY.md](SECURITY.md) for scope and release gates.
-Redis remains optional and loopback-bound, but unresolved upstream advisories
-CVE-2026-25243, CVE-2026-23631, and CVE-2026-23479 block a new release until
-an upstream fixed artifact is available. Latest does not imply CVE-free.
-Formal tags and GitHub releases are created only by
-`.github/workflows/release.yml`, which regenerates a tag- and commit-identified
-SBOM, fails on every unresolved finding, then requires static, behavior,
-fresh-install, released-version upgrade, rollback, and systemd restart gates.
+The direct-artifact security baseline was reviewed on **2026-12-08**. It pins
+Nginx 1.30.8, OpenSSL 3.5.10, PHP 8.2.36 / 8.3.37 / 8.4.28 / 8.5.13,
+MariaDB 11.4.14, MySQL 8.4.13.1, Redis 8.12.2, Memcached 1.6.46,
+Composer 2.11.3, WP-CLI 3.0.1, acme.sh 3.1.7, CrowdSec 1.8.3, and the
+CrowdSec Nginx bouncer 1.2.6. `versions.conf` remains the complete source of
+truth for direct artifacts and extension pins. `SBOM.cdx.json` is generated
+from those pins, validates artifact URLs and SHA-256 values, and records
+reviewed direct-component advisory findings.
+
+Redis' official version matrix identifies OSS/CE 8.6.3 and the corresponding
+maintained release lines as fixes for CVE-2026-25243, CVE-2026-23631, and
+CVE-2026-23479. The pinned Redis 8.12.2 security release is therefore recorded
+as `not_affected` with that upstream evidence; this is version-scoped and is
+not an unqualified CVE-free claim. Formal tags and GitHub releases are created
+only by `.github/workflows/release.yml`, which regenerates a tag- and
+commit-identified SBOM, fails on every unresolved or unsupported finding, then
+requires static, behavior, fresh-install, released-version upgrade, rollback,
+and systemd restart gates.
 
 PHP 8.4.28 contains the complete CVE-2026-115560 fix. LNMP continues to deploy
 `session.upload_progress.enabled=0` as defense in depth. Fresh installs do not
@@ -714,7 +715,7 @@ outage. Shared decisions remain enforced by the local Nginx bouncer and
 standalone/controller/node LAPI topology. Cloudflare WAF policy remains
 independently operator-managed.
 
-Early v1.7.41 revisions could install a CrowdSec Cloudflare Worker bouncer.
+Early development revisions could install a CrowdSec Cloudflare Worker bouncer.
 Because the supported Routes API cannot prove fail-open behavior, current LNMP
 keeps only a retirement path:
 

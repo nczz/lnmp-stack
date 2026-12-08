@@ -19,7 +19,7 @@ Existing tags are rejected rather than reused. The integration workflow also
 runs on every relevant push to `main`. Direct manual tags or releases bypass
 these controls and are unsupported.
 
-As of the baseline date recorded in `versions.conf`, Redis has three upstream advisories without a fixed release: CVE-2026-25243, CVE-2026-23631, and CVE-2026-23479. They are represented as exploitable findings in the SBOM, so the strict release workflow fails before privileged tests or publication. Redis is optional and loopback-bound by default, but that reduces exposure rather than fixing the defects. The next release remains blocked until upstream publishes a fixed artifact that can be pinned and verified, or the affected component is removed through an explicitly reviewed compatibility change.
+The Redis advisory assessment is version-scoped: Redis' official security matrix records CVE-2026-25243, CVE-2026-23631, and CVE-2026-23479 as fixed in OSS/CE 8.6.3 and corresponding later release lines. The pinned Redis 8.12.2 security release is recorded as `not_affected` with that upstream HTTPS evidence. The release gate rejects unresolved findings and `not_affected`, `false_positive`, or `resolved_with_pedigree` findings that lack explanatory detail and an HTTPS source; it does not claim that any component is permanently CVE-free.
 
 ## Reporting a vulnerability
 

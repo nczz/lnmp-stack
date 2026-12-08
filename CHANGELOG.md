@@ -2,18 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v1.7.39 — 2026-12-08
 
 ### Release Validation and Supply-chain Refresh
 
 - Add a deterministic CycloneDX 1.6 SBOM tied to every direct artifact in
   `versions.conf`, CI consistency checks, explicit vulnerability findings, and
-  a fail-closed release policy. Redis advisories without an upstream fixed
-  release remain release blockers rather than being described as CVE-free.
+  a fail-closed release policy. Correct the Redis 8.12.2 assessment for
+  CVE-2026-25243, CVE-2026-23631, and CVE-2026-23479 from release-blocking to
+  version-scoped `not_affected` using Redis' official fixed-version matrix.
+- Require `not_affected`, `false_positive`, and `resolved_with_pedigree` SBOM
+  findings to include explanatory detail and an HTTPS advisory source.
 - Refresh Redis to 8.12.2, CrowdSec to 1.8.3, Swoole to 6.3.1, WP-CLI to
   3.0.1, and the coherent OpenResty-tested lua-nginx-module 0.10.32rc8 /
   lua-resty-core 0.1.35rc3 / NDK 0.3.6 set with new SHA-256 pins; keep the
   WP-CLI major transition behind explicit `REVIEW`.
+- Install `tzdata` explicitly so minimal Ubuntu 22.04 systems and the
+  released-version upgrade fixture cannot fail during timezone setup.
 - Add released-v1.7.38-to-candidate privileged upgrades on Ubuntu 22.04,
   24.04, and 26.04 with active short and throttled transfers, full
   operator-state comparison, clean systemd restart, and crash-looping-worker

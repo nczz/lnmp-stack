@@ -25,7 +25,7 @@ install_deps() {
         libmagickwand-dev libmagickcore-dev
         libpam0g-dev libnuma-dev numactl
         idn
-        cron logrotate
+        cron logrotate tzdata
         vim
     )
 

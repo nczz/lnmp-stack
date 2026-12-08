@@ -46,24 +46,29 @@ COMPONENTS = [
     ("acme.sh", "ACME_SH", "application", True),
 ]
 
+REDIS_SECURITY_ADVISORY_URL = (
+    "https://redis.io/blog/"
+    "security-advisory-cve202623479-cve202625243-cve-2026-25588-"
+    "cve202625589-cve-2026-23631"
+)
 REDIS_ADVISORIES = [
     (
         "CVE-2026-25243",
         "high",
-        "https://github.com/redis/redis/security/advisories/GHSA-c8h9-259x-jff4",
-        "Malformed RESTORE payloads can corrupt memory; no fixed Redis release is published.",
+        "Redis OSS/CE fixed this issue in 8.6.3 and later release lines; "
+        "the pinned Redis 8.12.2 release is not affected.",
     ),
     (
         "CVE-2026-23631",
         "medium",
-        "https://github.com/redis/redis/security/advisories/GHSA-8ghh-qpmp-7826",
-        "Lua execution can trigger a use-after-free; no fixed Redis release is published.",
+        "Redis OSS/CE fixed this issue in 8.6.3 and later release lines; "
+        "the pinned Redis 8.12.2 release is not affected.",
     ),
     (
         "CVE-2026-23479",
         "high",
-        "https://github.com/redis/redis/security/advisories/GHSA-93m2-935m-8rj3",
-        "Client unblocking can trigger a use-after-free; no fixed Redis release is published.",
+        "Redis OSS/CE fixed this issue in 8.6.3 and later release lines; "
+        "the pinned Redis 8.12.2 release is not affected.",
     ),
 ]
 
@@ -148,18 +153,21 @@ def build_bom(
         )
     redis_ref = next(item["bom-ref"] for item in components if item["name"] == "redis")
     vulnerabilities = []
-    for cve, severity, url, detail in REDIS_ADVISORIES:
+    for cve, severity, detail in REDIS_ADVISORIES:
         vulnerabilities.append(
             {
                 "id": cve,
-                "source": {"name": "GitHub Security Advisory", "url": url},
+                "source": {
+                    "name": "Redis Security Advisory",
+                    "url": REDIS_SECURITY_ADVISORY_URL,
+                },
                 "ratings": [{"severity": severity, "method": "other"}],
                 "analysis": {
-                    "state": "exploitable",
+                    "state": "not_affected",
                     "detail": detail,
                 },
                 "affects": [{"ref": redis_ref}],
-                "recommendation": "Do not expose Redis to untrusted networks; publish only after an upstream fixed release is pinned and verified.",
+                "recommendation": "Remain on Redis 8.12.2 or a later security release.",
             }
         )
     baseline = values["SECURITY_BASELINE_DATE"]
