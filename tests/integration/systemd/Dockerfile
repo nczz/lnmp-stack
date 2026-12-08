@@ -26,6 +26,7 @@ RUN apt-get update \
         dev-hugepages.mount \
         sys-fs-fuse-connections.mount \
         systemd-remount-fs.service \
+        systemd-modules-load.service \
     && rm -f /etc/machine-id \
     && touch /etc/machine-id
 
