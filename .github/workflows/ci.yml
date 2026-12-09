@@ -30,6 +30,8 @@ jobs:
         run: bash tests/db_client_test.sh
       - name: Existing-install security repair
         run: bash tests/security_repair_test.sh
+      - name: WordPress security hardening
+        run: bash tests/security_wordpress_test.sh
       - name: Per-vhost security policy
         run: bash tests/vhost_security_test.sh
       - name: CrowdSec core behavior
@@ -68,6 +70,8 @@ jobs:
         run: bash tests/db_client_test.sh
       - name: Existing-install security repair
         run: bash tests/security_repair_test.sh
+      - name: WordPress security hardening
+        run: bash tests/security_wordpress_test.sh
       - name: Per-vhost security policy
         run: bash tests/vhost_security_test.sh
       - name: CrowdSec core behavior

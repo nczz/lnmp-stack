@@ -231,7 +231,7 @@ case "${1:-}" in
     vhost)   shift; lnmp_vhost "$@" ;;
     ssl)     shift; bash "${TOOLS_DIR}/ssl.sh" "$@" ;;
     db)      shift; bash "${TOOLS_DIR}/db.sh" "$@" ;;
-    security) shift; bash "${TOOLS_DIR}/security.sh" "$@" ;;
+    security) shift; exec bash "${TOOLS_DIR}/security.sh" "$@" ;;
     crowdsec) shift; bash "${TOOLS_DIR}/crowdsec.sh" "$@" ;;
     cloudflare) shift; bash "${TOOLS_DIR}/cloudflare.sh" "$@" ;;
     firewall) shift; bash "${TOOLS_DIR}/firewall.sh" "$@" ;;

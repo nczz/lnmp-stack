@@ -987,3 +987,506 @@ security_php_exception_privacy() {
     check_root
     _repair_php_exception_privacy
 }
+
+_rewrite_wordpress_hardening_file() {
+    local source_file="$1" output_file="$2"
+
+    awk '
+        function emit_hardening() {
+            print "# BEGIN LNMP WORDPRESS HARDENING"
+            print "# Hide standard plugin discovery entry points without blocking public assets."
+            print "if ($uri = /wp-content/plugins) { return 404; }"
+            print "if ($uri = /wp-content/plugins/) { return 404; }"
+            print "if ($uri ~* ^/wp-content/plugins/[^/]+/readme\\.txt$) { return 404; }"
+            print "# END LNMP WORDPRESS HARDENING"
+        }
+
+        {
+            marker = $0
+            sub(/^[[:space:]]*/, "", marker)
+            sub(/[[:space:]]*$/, "", marker)
+        }
+
+        marker == "# BEGIN LNMP WORDPRESS HARDENING" {
+            if (seen_begin || in_managed) {
+                malformed = 1
+                exit
+            }
+            seen_begin = 1
+            in_managed = 1
+            next
+        }
+
+        marker == "# END LNMP WORDPRESS HARDENING" {
+            if (!in_managed || seen_end) {
+                malformed = 1
+                exit
+            }
+            seen_end = 1
+            in_managed = 0
+            next
+        }
+
+        !in_managed {
+            body[++body_count] = $0
+        }
+
+        END {
+            if (malformed || in_managed || seen_begin != seen_end) {
+                exit 2
+            }
+            emit_hardening()
+            if (body_count > 0 && body[1] != "") {
+                print ""
+            }
+            for (i = 1; i <= body_count; i++) {
+                print body[i]
+            }
+        }
+    ' "$source_file" > "$output_file"
+}
+
+_wordpress_hardening_path_identity() {
+    local path="$1"
+
+    stat -c '%d|%i' "$path" 2>/dev/null \
+        || stat -f '%d|%i' "$path"
+}
+
+_restore_wordpress_hardening() {
+    local nginx_bin="$1" systemctl_bin="$2" nginx_service="$3"
+    local backup_file="$4" applied_file="$5" target="$6" backup_dir="$7"
+    local target_dir restore_temp='' displaced='' concurrent_location=''
+
+    target_dir=$(dirname "$target")
+    if ! restore_temp=$(mktemp "${target_dir}/.wordpress-hardening-rollback.XXXXXX") \
+            || ! cp -p -- "$backup_file" "$restore_temp"; then
+        rm -f -- "$restore_temp"
+        printf 'rollback-failed\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        return 1
+    fi
+    displaced=$(mktemp "${target_dir}/.wordpress-hardening-displaced.XXXXXX") || {
+        rm -f -- "$restore_temp"
+        printf 'rollback-failed\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        return 1
+    }
+    rm -f -- "$displaced"
+
+    if [[ -e "$target" || -L "$target" ]]; then
+        if ! mv -- "$target" "$displaced"; then
+            rm -f -- "$restore_temp" "$displaced"
+            printf 'WordPress hardening rollback could not retain the active path. Backup: %s\n' \
+                "$backup_dir" >&2
+            printf 'rollback-failed\n' > "${backup_dir}/status"
+            chmod 0600 "${backup_dir}/status"
+            return 1
+        fi
+        if [[ ! -f "$displaced" || -L "$displaced" ]] \
+                || { ! cmp -s -- "$applied_file" "$displaced" \
+                    && ! cmp -s -- "$backup_file" "$displaced"; }; then
+            concurrent_location="$displaced"
+            if ln -P -- "$displaced" "$target" 2>/dev/null; then
+                rm -f -- "$displaced"
+                concurrent_location="$target"
+            fi
+            rm -f -- "$restore_temp"
+            printf 'WordPress hardening rollback retained a concurrent path at %s. Backup: %s\n' \
+                "$concurrent_location" "$backup_dir" >&2
+            printf 'rollback-failed\n' > "${backup_dir}/status"
+            chmod 0600 "${backup_dir}/status"
+            return 1
+        fi
+    else
+        displaced=''
+    fi
+    if ! ln -- "$restore_temp" "$target"; then
+        rm -f -- "$restore_temp"
+        printf 'WordPress hardening rollback preserved a concurrent replacement; prior path: %s. Backup: %s\n' \
+            "${displaced:-none}" "$backup_dir" >&2
+        printf 'rollback-failed\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        return 1
+    fi
+    rm -f -- "$restore_temp"
+
+    if ! "$nginx_bin" -t >/dev/null 2>&1 \
+            || ! nginx_reload_wait "$systemctl_bin" "$nginx_service"; then
+        printf 'WordPress hardening rollback health check failed; prior path: %s. Backup: %s\n' \
+            "$displaced" "$backup_dir" >&2
+        printf 'rollback-failed\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        return 1
+    fi
+
+    [[ -z "$displaced" ]] || rm -f -- "$displaced"
+    printf 'rolled-back\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf 'WordPress hardening change rolled back. Backup: %s\n' "$backup_dir" >&2
+}
+
+_repair_wordpress_hardening() {
+    local conf_dir="${LNMP_NGINX_CONF_DIR:-/usr/local/nginx/conf}"
+    local nginx_bin="${LNMP_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
+    local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
+    local nginx_service="${LNMP_NGINX_SERVICE:-nginx}"
+    local backup_root="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
+    local target="${conf_dir}/rewrite/wordpress.conf"
+    local target_dir lock_file parent_identity parent_uid parent_mode lock_identity lock_uid lock_mode
+    local target_identity='' current_identity='' target_metadata='' current_metadata=''
+    local target_uid target_mode backup_parent backup_identity backup_uid backup_mode
+    local snapshot='' rendered='' staged='' commit_displaced='' backup_dir='' backup_file='' applied_file=''
+    local transaction_started=0 committed=0 result=0
+    local previous_exit previous_int previous_term
+
+    previous_exit=$(trap -p EXIT)
+    previous_int=$(trap -p INT)
+    previous_term=$(trap -p TERM)
+
+    _wordpress_hardening_cleanup() {
+        [[ -z "$snapshot" ]] || rm -f -- "$snapshot"
+        [[ -z "$rendered" ]] || rm -f -- "$rendered"
+        [[ -z "$staged" ]] || rm -f -- "$staged"
+        if [[ -n "$commit_displaced" && -e "$commit_displaced" \
+                && -n "$backup_file" && -f "$target" && ! -L "$target" ]] \
+                && cmp -s -- "$commit_displaced" "$backup_file" \
+                && cmp -s -- "$target" "$backup_file"; then
+            rm -f -- "$commit_displaced"
+            commit_displaced=''
+        fi
+        if [[ -n "$backup_dir" && $transaction_started -eq 0 \
+                && $committed -eq 0 && ! -f "${backup_dir}/status" ]]; then
+            rm -rf -- "$backup_dir"
+            backup_dir=''
+        fi
+    }
+    _wordpress_hardening_restore_traps() {
+        trap - EXIT INT TERM
+        # shellcheck disable=SC2294
+        [[ -z "$previous_exit" ]] || eval "$previous_exit"
+        [[ -z "$previous_int" ]] || eval "$previous_int"
+        [[ -z "$previous_term" ]] || eval "$previous_term"
+    }
+
+
+    _wordpress_hardening_exit() {
+        local exit_code=$?
+        trap - EXIT INT TERM
+        trap '' INT TERM
+        if (( transaction_started != 0 )) \
+                && (( committed == 0 || exit_code != 0 )); then
+            _restore_wordpress_hardening "$nginx_bin" "$systemctl_bin" \
+                "$nginx_service" "$backup_file" "$applied_file" "$target" "$backup_dir" \
+                || exit_code=$EX_TEMPFAIL
+        fi
+        _wordpress_hardening_cleanup
+        exec 9>&-
+        _wordpress_hardening_restore_traps
+        exit "$exit_code"
+    }
+    trap _wordpress_hardening_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    while :; do
+        if [[ ! -x "$nginx_bin" ]]; then
+            printf 'Nginx binary is unavailable: %s\n' "$nginx_bin" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        target_dir=$(dirname "$target")
+        if [[ ! -d "$target_dir" || -L "$target_dir" ]]; then
+            printf 'WordPress rewrite directory must be a regular directory: %s\n' \
+                "$target_dir" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        parent_identity=$(_security_stat_identity "$target_dir") || {
+            result=$EX_UNAVAILABLE
+            break
+        }
+        IFS='|' read -r parent_uid _ parent_mode <<< "$parent_identity"
+        if [[ "$parent_uid" != "$(id -u)" ]] \
+                || (( (8#$parent_mode & 0022) != 0 )); then
+            printf 'WordPress rewrite directory has unsafe ownership or permissions: %s\n' \
+                "$target_dir" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        if [[ ! -f "$target" || -L "$target" ]]; then
+            printf 'WordPress rewrite configuration must be a regular, non-symlink file: %s\n' \
+                "$target" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        target_metadata=$(_security_stat_identity "$target") || {
+            result=$EX_UNAVAILABLE
+            break
+        }
+        IFS='|' read -r target_uid _ target_mode <<< "$target_metadata"
+        if [[ "$target_uid" != "$(id -u)" ]] \
+                || (( (8#$target_mode & 0022) != 0 )); then
+            printf 'WordPress rewrite file has unsafe ownership or permissions: %s\n' \
+                "$target" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        if ! command -v flock >/dev/null 2>&1; then
+            printf 'flock is required to serialize WordPress hardening repair.\n' >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        lock_file="${target_dir}/.lnmp-wordpress-hardening.lock"
+        if [[ -e "$lock_file" || -L "$lock_file" ]]; then
+            if [[ ! -f "$lock_file" || -L "$lock_file" ]]; then
+                printf 'WordPress hardening lock must be a regular file: %s\n' \
+                    "$lock_file" >&2
+                result=$EX_UNAVAILABLE
+                break
+            fi
+            lock_identity=$(_security_stat_identity "$lock_file") || {
+                result=$EX_UNAVAILABLE
+                break
+            }
+            IFS='|' read -r lock_uid _ lock_mode <<< "$lock_identity"
+            if [[ "$lock_uid" != "$(id -u)" ]] \
+                    || (( (8#$lock_mode & 0022) != 0 )); then
+                printf 'WordPress hardening lock has unsafe ownership or permissions: %s\n' \
+                    "$lock_file" >&2
+                result=$EX_UNAVAILABLE
+                break
+            fi
+        else
+            if ! : > "$lock_file" || ! chmod 0600 "$lock_file"; then
+                result=1
+                break
+            fi
+        fi
+        exec 9>"$lock_file" || {
+            result=1
+            break
+        }
+        if ! flock -n 9; then
+            printf 'Another WordPress hardening repair is already running.\n' >&2
+            result=$EX_TEMPFAIL
+            break
+        fi
+        if ! "$systemctl_bin" is-active --quiet "$nginx_service"; then
+            printf 'Nginx service is not active; refusing configuration mutation.\n' >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        if ! "$nginx_bin" -t >/dev/null 2>&1; then
+            printf 'Existing Nginx configuration is invalid; refusing configuration mutation.\n' >&2
+            result=1
+            break
+        fi
+
+        target_identity=$(_wordpress_hardening_path_identity "$target") || {
+            result=1
+            break
+        }
+        snapshot=$(mktemp "${target_dir}/.wordpress-hardening-source.XXXXXX") || {
+            result=1
+            break
+        }
+        if ! cp -pP -- "$target" "$snapshot" \
+                || [[ ! -f "$snapshot" || -L "$snapshot" ]]; then
+            printf 'Cannot snapshot the WordPress rewrite safely: %s\n' "$target" >&2
+            result=1
+            break
+        fi
+        current_identity=$(_wordpress_hardening_path_identity "$target") || {
+            result=1
+            break
+        }
+        current_metadata=$(_security_stat_identity "$target") || {
+            result=1
+            break
+        }
+        if [[ "$current_identity" != "$target_identity" ]] \
+                || [[ "$current_metadata" != "$target_metadata" ]] \
+                || ! cmp -s -- "$target" "$snapshot"; then
+            printf 'WordPress rewrite changed during preflight; retry the repair.\n' >&2
+            result=$EX_TEMPFAIL
+            break
+        fi
+
+        rendered=$(mktemp "${target_dir}/.wordpress-hardening-rendered.XXXXXX") || {
+            result=1
+            break
+        }
+        if ! _rewrite_wordpress_hardening_file "$snapshot" "$rendered"; then
+            printf 'Cannot safely reconcile WordPress hardening markers: %s\n' "$target" >&2
+            result=1
+            break
+        fi
+        if cmp -s -- "$snapshot" "$rendered"; then
+            printf 'WordPress plugin discovery hardening is already current.\n'
+            break
+        fi
+
+        backup_parent=$(dirname "$backup_root")
+        if [[ "$backup_root" != /* ]] \
+                || [[ ! -d "$backup_parent" || -L "$backup_parent" ]]; then
+            printf 'WordPress hardening backup parent is unavailable: %s\n' \
+                "$backup_parent" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        backup_identity=$(_security_stat_identity "$backup_parent") || {
+            result=$EX_UNAVAILABLE
+            break
+        }
+        IFS='|' read -r backup_uid _ backup_mode <<< "$backup_identity"
+        if [[ "$backup_uid" != "$(id -u)" ]] \
+                || (( (8#$backup_mode & 0022) != 0 )); then
+            printf 'WordPress hardening backup parent has unsafe ownership or permissions: %s\n' \
+                "$backup_parent" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        if [[ -e "$backup_root" || -L "$backup_root" ]]; then
+            if [[ ! -d "$backup_root" || -L "$backup_root" ]]; then
+                printf 'WordPress hardening backup root must be a regular directory: %s\n' \
+                    "$backup_root" >&2
+                result=$EX_UNAVAILABLE
+                break
+            fi
+        elif ! mkdir -- "$backup_root" || ! chmod 0700 "$backup_root"; then
+            result=1
+            break
+        fi
+        backup_identity=$(_security_stat_identity "$backup_root") || {
+            result=$EX_UNAVAILABLE
+            break
+        }
+        IFS='|' read -r backup_uid _ backup_mode <<< "$backup_identity"
+        if [[ "$backup_uid" != "$(id -u)" ]] \
+                || (( (8#$backup_mode & 0022) != 0 )); then
+            printf 'WordPress hardening backup root has unsafe ownership or permissions: %s\n' \
+                "$backup_root" >&2
+            result=$EX_UNAVAILABLE
+            break
+        fi
+        backup_dir=$(mktemp -d \
+            "${backup_root}/$(date +%Y%m%d%H%M%S)-nginx-wordpress-hardening-XXXXXX") \
+            || {
+                result=1
+                break
+            }
+        if ! chmod 0700 "$backup_dir"; then
+            result=1
+            break
+        fi
+        backup_file="${backup_dir}/wordpress.conf"
+        applied_file="${backup_dir}/wordpress.applied.conf"
+        if ! cp -p -- "$snapshot" "$backup_file" \
+                || ! printf '%s\t%s\n' "$backup_file" "$target" \
+                    > "${backup_dir}/manifest" \
+                || ! chmod 0600 "${backup_dir}/manifest"; then
+            result=1
+            break
+        fi
+
+        staged=$(mktemp "${target_dir}/.wordpress-hardening-staged.XXXXXX") || {
+            result=1
+            break
+        }
+        if ! cp -p -- "$snapshot" "$staged" \
+                || ! cat "$rendered" > "$staged" \
+                || ! cp -p -- "$staged" "$applied_file"; then
+            result=1
+            break
+        fi
+        current_identity=$(_wordpress_hardening_path_identity "$target") || {
+            result=1
+            break
+        }
+        current_metadata=$(_security_stat_identity "$target") || {
+            result=1
+            break
+        }
+        if [[ ! -f "$target" || -L "$target" ]] \
+                || [[ "$current_identity" != "$target_identity" ]] \
+                || [[ "$current_metadata" != "$target_metadata" ]] \
+                || ! cmp -s -- "$target" "$snapshot"; then
+            printf 'WordPress rewrite changed before commit; retry the repair.\n' >&2
+            result=$EX_TEMPFAIL
+            break
+        fi
+
+        commit_displaced=$(mktemp \
+            "${target_dir}/.wordpress-hardening-commit-displaced.XXXXXX") || {
+            result=1
+            break
+        }
+        rm -f -- "$commit_displaced"
+        transaction_started=1
+        if ! mv -- "$target" "$commit_displaced"; then
+            result=1
+            break
+        fi
+        current_identity=$(_wordpress_hardening_path_identity "$commit_displaced") || {
+            result=1
+            break
+        }
+        current_metadata=$(_security_stat_identity "$commit_displaced") || {
+            result=1
+            break
+        }
+        if [[ ! -f "$commit_displaced" || -L "$commit_displaced" ]] \
+                || [[ "$current_identity" != "$target_identity" ]] \
+                || [[ "$current_metadata" != "$target_metadata" ]] \
+                || ! cmp -s -- "$commit_displaced" "$snapshot"; then
+            if ln -P -- "$commit_displaced" "$target" 2>/dev/null; then
+                rm -f -- "$commit_displaced"
+                commit_displaced=''
+            fi
+            transaction_started=0
+            printf 'WordPress rewrite changed during atomic commit; retained path: %s\n' \
+                "${commit_displaced:-$target}" >&2
+            result=$EX_TEMPFAIL
+            break
+        fi
+        if ! ln -- "$staged" "$target"; then
+            transaction_started=0
+            printf 'WordPress rewrite received a concurrent replacement; prior path: %s\n' \
+                "$commit_displaced" >&2
+            result=$EX_TEMPFAIL
+            break
+        fi
+        rm -f -- "$staged" "$commit_displaced"
+        staged=''
+        commit_displaced=''
+        if "$nginx_bin" -t >/dev/null 2>&1 \
+                && nginx_reload_wait "$systemctl_bin" "$nginx_service"; then
+            printf 'completed\n' > "${backup_dir}/status"
+            chmod 0600 "${backup_dir}/status"
+            committed=1
+            printf 'WordPress plugin discovery hardening updated.\n'
+            printf 'Backup: %s\n' "$backup_dir"
+            break
+        fi
+        result=1
+        break
+    done
+
+    if (( transaction_started != 0 && committed == 0 )); then
+        trap '' INT TERM
+        _restore_wordpress_hardening "$nginx_bin" "$systemctl_bin" \
+            "$nginx_service" "$backup_file" "$applied_file" "$target" "$backup_dir" \
+            || result=$EX_TEMPFAIL
+        transaction_started=0
+    fi
+    _wordpress_hardening_cleanup
+    exec 9>&-
+    _wordpress_hardening_restore_traps
+    return "$result"
+}
+
+security_wordpress_hardening() {
+    check_root
+    _repair_wordpress_hardening
+}

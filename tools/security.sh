@@ -19,11 +19,14 @@ source "${LNMP_DIR}/lib/vhost_security.sh"
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp security {php-script-guard|unknown-host|service-logs|php-exception-privacy|vhost-modes}
+  lnmp security {php-script-guard|wordpress-hardening|unknown-host|service-logs|php-exception-privacy|vhost-modes}
 
 Commands:
   php-script-guard  Add a 404 existence guard only to unguarded PHP FastCGI
                     location blocks, then test and reload Nginx transactionally.
+  wordpress-hardening
+                    Return 404 for WordPress plugin directory entry points and
+                    plugin-root readme.txt files without blocking public assets.
   unknown-host      Replace only the default HTTP/TLS servers with rejecting
                     catch-alls, creating the default TLS certificate if absent.
   service-logs      Restrict active service logs and install daily 365-day
@@ -37,6 +40,8 @@ Commands:
 Each command backs up changed files under /var/backups/lnmp and validates the
 affected configuration before completion. Nginx repairs reload only after a
 successful complete configuration test and restore originals after failure.
+The WordPress repair also waits for a stable worker handoff and rolls back
+after interruption.
 Service-log repair preserves file contents and operator policies that manage
 anything outside /home/wwwlogs. PHP privacy repair changes only the managed
 security overlay and restores it if PHP-FPM validation or reload fails.
@@ -62,6 +67,14 @@ case "${1:-}" in
         esac
         reject_extra_args 'lnmp security php-script-guard' "$@"
         security_php_script_guard
+        ;;
+    wordpress-hardening)
+        shift
+        case "${1:-}" in
+            --help|-h|help) echo 'Usage: lnmp security wordpress-hardening'; exit 0 ;;
+        esac
+        reject_extra_args 'lnmp security wordpress-hardening' "$@"
+        security_wordpress_hardening
         ;;
     unknown-host)
         shift

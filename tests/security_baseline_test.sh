@@ -49,6 +49,14 @@ assert_line "try_files \$uri =404;" "$PHP_FASTCGI" 'shared PHP script guard'
 assert_line 'fastcgi_pass unix:/tmp/php-cgi.sock;' "$PHP_FASTCGI" 'shared PHP-FPM socket'
 assert_line 'include fastcgi.conf;' "$PHP_FASTCGI" 'shared FastCGI parameters'
 
+WORDPRESS_REWRITE="${REPO_DIR}/conf/rewrite/wordpress.conf"
+assert_line 'if ($uri = /wp-content/plugins) { return 404; }' \
+    "$WORDPRESS_REWRITE" 'WordPress plugin directory guard'
+assert_line 'if ($uri = /wp-content/plugins/) { return 404; }' \
+    "$WORDPRESS_REWRITE" 'WordPress plugin directory slash guard'
+assert_line 'if ($uri ~* ^/wp-content/plugins/[^/]+/readme\.txt$) { return 404; }' \
+    "$WORDPRESS_REWRITE" 'WordPress plugin readme guard'
+
 DEFAULT_VHOST="${REPO_DIR}/conf/nginx/default_vhost.conf"
 assert_line '    listen 80 default_server;' "$DEFAULT_VHOST" 'unknown HTTP host listener'
 assert_line '    return 444;' "$DEFAULT_VHOST" 'unknown HTTP host rejection'

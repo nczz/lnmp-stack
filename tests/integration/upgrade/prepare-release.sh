@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 022
 
-readonly RELEASE_COMMIT=350f82dc8abbf6d6e1374e289d52ad6ac5a1ae83
+readonly RELEASE_COMMIT=6dd307fc2ec7b4a0a5f030cb92172ee4280b7591
 readonly RELEASE_REPOSITORY=https://github.com/nczz/lnmp-stack.git
 readonly RELEASE_ROOT=/opt/lnmp-stack
 
@@ -30,36 +30,9 @@ Enable_Nginx_Xslt='n'
 Memory_Allocator='system'
 EOF
 chmod 0600 "${RELEASE_ROOT}/lnmp.conf.local"
-# v1.7.38 predates the installer's container-aware sysctl and journald
-# handling. Docker cannot expose every host-level key, and restarting journald
-# reports failure despite restoring the daemon. Mask only those two known
-# fixture setup calls; all other probes and systemd operations remain real.
-cat > /usr/local/sbin/sysctl <<'EOF'
-#!/usr/bin/env bash
-if [[ $# -eq 2 && "$1" == -p && "$2" == /etc/sysctl.d/99-lnmp.conf ]] \
-    && systemd-detect-virt --container >/dev/null 2>&1; then
-    /usr/sbin/sysctl "$@" || true
-    exit 0
-fi
-exec /usr/sbin/sysctl "$@"
-EOF
-cat > /usr/local/bin/systemctl <<'EOF'
-#!/usr/bin/env bash
-if [[ $# -eq 2 && "$1" == restart && "$2" == systemd-journald ]] \
-    && systemd-detect-virt --container >/dev/null 2>&1; then
-    /usr/bin/systemctl "$@" || true
-    exit 0
-fi
-exec /usr/bin/systemctl "$@"
-EOF
-chmod 0755 /usr/local/sbin/sysctl /usr/local/bin/systemctl
-
 cd "$RELEASE_ROOT"
-if ! ./install.sh --auto nginx; then
-    rm -f /usr/local/sbin/sysctl /usr/local/bin/systemctl
-    fail 'released-version fixture installation failed'
-fi
-rm -f /usr/local/sbin/sysctl /usr/local/bin/systemctl
+./install.sh --auto nginx \
+    || fail 'released-version fixture installation failed'
 systemctl is-enabled nginx >/dev/null
 systemctl is-active --quiet nginx
 # Model an operator opting into the candidate's Lua runtime after the released

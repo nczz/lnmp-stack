@@ -162,6 +162,21 @@ The repair changes only PHP FastCGI location blocks that have no direct or
 inherited guard. It backs up each changed file, validates the complete Nginx
 configuration, reloads only on success, and restores the originals on failure.
 
+WordPress vhosts created with `--rewrite wordpress` return 404 for the standard
+`/wp-content/plugins` directory entry points and case-insensitive plugin-root
+`readme.txt` requests. Public plugin assets remain available; blocking the
+entire plugin subtree would break normal CSS, JavaScript, images, fonts, and
+application endpoints. Existing installations can add the same baseline
+without replacing their remaining WordPress rewrite:
+
+```bash
+lnmp --yes security wordpress-hardening
+```
+
+The repair is idempotent, backs up `rewrite/wordpress.conf`, validates the
+complete Nginx configuration, waits for a stable replacement worker, and
+restores the original file after validation, reload, or interruption failure.
+
 Existing installations can also replace only their default HTTP/TLS servers
 with rejecting catch-alls:
 
@@ -466,7 +481,7 @@ Service interruption contracts are component-specific:
 - Explicit `lnmp restart`, host restart, and reboot interrupt active
   connections. CrowdSec or Hub failure remains fail-open at local Nginx.
 
-The privileged upgrade harness starts from the exact published v1.7.38 commit,
+The privileged upgrade harness starts from the exact published v1.7.39 commit,
 keeps short requests and throttled transfers active across Nginx activation,
 compares operator configuration, vhosts, certificates, webroots, symlinks,
 modes, ownership, service overrides, and version state, injects a
@@ -530,6 +545,15 @@ Generated PHP locations include the shared `php_fastcgi.conf` policy, which
 returns 404 for nonexistent scripts before a request reaches PHP-FPM.
 For existing vhosts, `lnmp --yes security php-script-guard` applies the same
 guard transactionally without replacing unrelated directives.
+
+WordPress plugin directory entry points and plugin-root `readme.txt` files
+return 404 when `--rewrite wordpress` is selected. GET, HEAD, and POST receive
+the same response; plugin-root `readme.txt` matching is case-insensitive and
+ignores query strings. Normal plugin assets remain reachable. This
+deterministic path policy complements CrowdSec's behavioral detection and does
+not require Cloudflare.
+The server rewrite phase applies this baseline before custom exact, regex, or
+`^~` plugin locations can select a handler.
 
 ## Shared CrowdSec Protection (Optional)
 

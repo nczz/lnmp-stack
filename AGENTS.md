@@ -244,6 +244,20 @@ lnmp vhost add site.example.com --rewrite wordpress --ssl --redirect
 This creates the vhost, issues the LE cert (webroot), installs it, injects the
 443 server block, and adds the HTTP→HTTPS 301 redirect.
 
+The generated WordPress rewrite returns 404 for the standard plugin directory
+entry points and every plugin-root `readme.txt`, for all HTTP methods, while
+leaving plugin assets available. Reconcile an existing installation explicitly:
+
+```bash
+lnmp --yes security wordpress-hardening
+```
+
+The repair preserves the remaining operator rewrite, backs up the changed file,
+validates the complete Nginx configuration, waits for a stable replacement
+worker, and rolls back on validation, reload, or interruption failure. It does
+not cover a custom `WP_PLUGIN_URL`; configure that nonstandard URI explicitly
+instead of assuming the filesystem path.
+
 ### Issue / (re)install a cert for an existing vhost
 ```bash
 lnmp --yes ssl install site.example.com

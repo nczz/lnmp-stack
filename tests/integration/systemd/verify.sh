@@ -21,19 +21,22 @@ assert_contains() {
 }
 
 http_code() {
-    local source=$1 host=$2 path=${3:-/}
+    local source=$1 host=$2 path=${3:-/} method=${4:-GET}
+    local -a method_args=(--request "$method")
+    [[ "$method" != HEAD ]] || method_args=(--head)
     curl --interface "$source" --max-time 3 --silent --output /dev/null \
-        --write-out '%{http_code}' -H "Host: $host" "http://127.0.0.1${path}" || true
+        "${method_args[@]}" --write-out '%{http_code}' \
+        -H "Host: $host" "http://127.0.0.1${path}" || true
 }
 
 wait_http_code() {
-    local expected=$1 source=$2 host=$3 path=${4:-/} code=''
+    local expected=$1 source=$2 host=$3 path=${4:-/} method=${5:-GET} code=''
     for _ in $(seq 1 45); do
-        code=$(http_code "$source" "$host" "$path")
+        code=$(http_code "$source" "$host" "$path" "$method")
         [[ "$code" == "$expected" ]] && return 0
         sleep 1
     done
-    fail "$host${path} from $source returned ${code:-none}, expected $expected"
+    fail "$method $host${path} from $source returned ${code:-none}, expected $expected"
 }
 
 [[ $(id -u) -eq 0 ]] || fail 'integration verifier must run as root'
@@ -131,6 +134,65 @@ lnmp --yes vhost security managed.e2e.test --mode api
 assert_contains /usr/local/nginx/conf/security/vhost_modes.d/managed.e2e.test.conf \
     'managed.e2e.test api;' 'vhost mode transition was not persisted'
 lnmp --yes vhost security managed.e2e.test --mode managed
+
+
+# A pre-existing high-priority plugin location must not bypass the server-phase
+# hardening. It continues to serve ordinary plugin assets.
+cat >> /usr/local/nginx/conf/rewrite/wordpress.conf <<'EOF'
+location ^~ /wp-content/plugins/ {
+    try_files $uri =404;
+}
+location = /wp-content/plugins/example/readme.txt {
+    return 200;
+}
+EOF
+# WordPress vhosts hide plugin discovery entry points while leaving plugin
+# assets and the application route available for every local security mode.
+lnmp --yes vhost add wordpress.e2e.test --rewrite wordpress --security-mode managed
+install -d -o www -g www \
+    /home/wwwroot/wordpress.e2e.test/wp-content/plugins/example/assets
+printf '%s\n' wordpress-ok > /home/wwwroot/wordpress.e2e.test/index.html
+printf '%s\n' 'Stable tag: 1.2.3' \
+    > /home/wwwroot/wordpress.e2e.test/wp-content/plugins/example/readme.txt
+printf '%s\n' 'asset-ok' \
+    > /home/wwwroot/wordpress.e2e.test/wp-content/plugins/example/assets/app.js
+chown -R www:www /home/wwwroot/wordpress.e2e.test
+for method in GET HEAD POST; do
+    wait_http_code 404 127.0.0.1 wordpress.e2e.test \
+        /wp-content/plugins/example/readme.txt "$method"
+done
+wait_http_code 404 127.0.0.1 wordpress.e2e.test /wp-content/plugins
+wait_http_code 404 127.0.0.1 wordpress.e2e.test /wp-content/plugins/
+wait_http_code 404 127.0.0.1 wordpress.e2e.test \
+    '/wp-content/plugins/example/README.TXT?version=1.2.3'
+wait_http_code 200 127.0.0.1 wordpress.e2e.test \
+    /wp-content/plugins/example/assets/app.js
+wait_http_code 200 127.0.0.1 wordpress.e2e.test
+
+# Reconcile the same policy on an existing host, preserve the remaining
+# operator rewrite, and prove the explicit migration is idempotent.
+awk '
+    $0 == "# BEGIN LNMP WORDPRESS HARDENING" { managed = 1; next }
+    $0 == "# END LNMP WORDPRESS HARDENING" { managed = 0; next }
+    !managed { print }
+' /usr/local/nginx/conf/rewrite/wordpress.conf \
+    > /usr/local/nginx/conf/rewrite/wordpress.conf.legacy
+mv /usr/local/nginx/conf/rewrite/wordpress.conf.legacy \
+    /usr/local/nginx/conf/rewrite/wordpress.conf
+"$NGINX" -t
+lnmp --yes security wordpress-hardening > /tmp/lnmp-e2e-wordpress-hardening.out
+wordpress_backup=$(awk '/^Backup: / {print $2}' \
+    /tmp/lnmp-e2e-wordpress-hardening.out)
+[[ -n "$wordpress_backup" ]] || fail 'WordPress hardening backup was not reported'
+grep -Fqx completed "${wordpress_backup}/status" \
+    || fail 'WordPress hardening backup status is not completed'
+lnmp --yes security wordpress-hardening \
+    | grep -Fq 'already current' \
+    || fail 'WordPress hardening repair is not idempotent'
+wait_http_code 404 127.0.0.1 wordpress.e2e.test \
+    /wp-content/plugins/example/readme.txt
+wait_http_code 200 127.0.0.1 wordpress.e2e.test \
+    /wp-content/plugins/example/assets/app.js
 
 # Force a generated vhost to fail the real nginx -t gate and prove rollback.
 printf '%s\n' 'this_directive_does_not_exist on;' \

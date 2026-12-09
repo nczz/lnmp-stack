@@ -39,6 +39,7 @@ jobs:
           bash tests/ssl_test.sh
           bash tests/db_client_test.sh
           bash tests/security_repair_test.sh
+          bash tests/security_wordpress_test.sh
           bash tests/vhost_security_test.sh
           bash tests/crowdsec_test.sh
           bash tests/cloudflare_test.sh
@@ -90,6 +91,7 @@ jobs:
           bash tests/ssl_test.sh
           bash tests/db_client_test.sh
           bash tests/security_repair_test.sh
+          bash tests/security_wordpress_test.sh
           bash tests/vhost_security_test.sh
           bash tests/crowdsec_test.sh
           bash tests/cloudflare_test.sh

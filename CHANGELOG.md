@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.40 — 2026-12-09
+
+### WordPress Plugin Discovery Hardening
+
+- Return 404 for standard WordPress plugin directory entry points and
+  case-insensitive plugin-root `readme.txt` requests across all HTTP methods
+  while preserving public plugin assets and application endpoints.
+- Add `lnmp --yes security wordpress-hardening` for explicit, idempotent
+  existing-host reconciliation with serialized, identity-checked atomic
+  replacement, protected backups, complete Nginx validation, stable-worker
+  reload verification, and signal-safe rollback.
+- Cover fresh installs, operator rewrite preservation, idempotence, malformed
+  markers, validation rollback, interruption rollback, symlink rejection, and
+  real systemd/Nginx GET, HEAD, POST, case, query-string, and asset behavior.
+
 ## v1.7.39 — 2026-12-08
 
 ### Release Validation and Supply-chain Refresh
