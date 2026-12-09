@@ -536,7 +536,7 @@ _rewrite_managed_vhost() {
             return 0
         }
         function server_start(text) {
-            return text ~ /^[[:space:]]*server[[:space:]]*\{[[:space:]]*$/
+            return text ~ /^[[:space:]]*server([[:space:]]*\{[[:space:]]*)?$/
         }
         function acme_location(text) {
             return text ~ /location[[:space:]]+\^~[[:space:]]+\/\.well-known\/acme-challenge\//
@@ -552,20 +552,26 @@ _rewrite_managed_vhost() {
             if (!in_server && server_start($0)) {
                 in_server = 1
                 depth = 0
+                opened = 0
                 server_count++
             }
             if (in_server) {
+                before_depth = depth
+                delta = brace_delta($0)
+                if (delta > 0) opened = 1
                 if (ssl_listener($0)) {
                     is_ssl[server_count] = 1
                 }
-                if ($0 ~ /^[[:space:]]*return 301 https:\/\/\$host\$request_uri;[[:space:]]*$/) {
+                if (before_depth == 1 &&
+                        ($0 ~ /^[[:space:]]*return 301 https:\/\/\$(host|server_name)\$request_uri;[[:space:]]*$/ ||
+                         $0 ~ /^[[:space:]]*if[[:space:]]*\(\$scheme[[:space:]]*=[[:space:]]*http\)[[:space:]]*\{[[:space:]]*$/)) {
                     has_redirect[server_count] = 1
                 }
                 if (acme_location($0)) {
                     has_acme[server_count] = 1
                 }
-                depth += brace_delta($0)
-                if (depth == 0) {
+                depth += delta
+                if (opened && depth == 0) {
                     in_server = 0
                 }
             }
@@ -575,6 +581,7 @@ _rewrite_managed_vhost() {
             if (!out_server && server_start($0)) {
                 out_server = 1
                 out_depth = 0
+                out_opened = 0
                 out_count++
             }
             if (!out_server) {
@@ -584,10 +591,18 @@ _rewrite_managed_vhost() {
 
             before_depth = out_depth
             delta = brace_delta($0)
-            if (before_depth == 1 &&
-                    $0 ~ /^[[:space:]]*return 301 https:\/\/\$host\$request_uri;[[:space:]]*$/) {
+            if (delta > 0) out_opened = 1
+            if (before_depth == 1 && !is_ssl[out_count] &&
+                    $0 ~ /^[[:space:]]*if[[:space:]]*\(\$scheme[[:space:]]*=[[:space:]]*http\)[[:space:]]*\{[[:space:]]*$/) {
                 print "    if ($request_uri !~ \"^/\\.well-known/acme-challenge/\") {"
-                print "        return 301 https://$host$request_uri;"
+                out_depth += delta
+                next
+            }
+            if (before_depth == 1 &&
+                    $0 ~ /^[[:space:]]*return 301 https:\/\/\$(host|server_name)\$request_uri;[[:space:]]*$/) {
+                redirect_host = ($0 ~ /\$server_name/) ? "$server_name" : "$host"
+                print "    if ($request_uri !~ \"^/\\.well-known/acme-challenge/\") {"
+                print "        return 301 https://" redirect_host "$request_uri;"
                 print "    }"
                 out_depth += delta
                 next
@@ -611,7 +626,7 @@ _rewrite_managed_vhost() {
 
             print
             out_depth += delta
-            if (out_depth == 0) {
+            if (out_opened && out_depth == 0) {
                 out_server = 0
             }
         }

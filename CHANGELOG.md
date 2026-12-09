@@ -14,6 +14,12 @@ All notable changes to this project are documented in this file.
 - Install CrowdSec's raw syslog/non-syslog parser explicitly, allowing the
   enabled Nginx parser to consume direct `/home/wwwlogs/*.log` acquisition.
 
+### Legacy ACME Repair
+
+- Reconcile split-line legacy `server` blocks and `$scheme = http` redirects,
+  preserving their redirect target while exempting HTTP-01 and adding explicit
+  challenge locations to both HTTP and HTTPS servers.
+
 ## v1.7.40 — 2026-12-09
 
 ### WordPress Plugin Discovery Hardening

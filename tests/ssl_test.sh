@@ -645,6 +645,50 @@ cmp -s "${TEST_TMP}/legacy.after" "$LEGACY_CONF" \
 grep -Fq 'no migration required' "${TEST_TMP}/repair-second-output" \
     || fail 'idempotent repair must report that no migration is required'
 
+SPLIT_CONF="${VHOST_TEST_DIR}/conf/split-legacy.example.com.conf"
+cat > "$SPLIT_CONF" <<'EOF'
+server
+    {
+        listen 80;
+        server_name split-legacy.example.com;
+        root /tmp/split-legacy;
+        index index.html;
+        if ($scheme = http) {
+            return 301 https://$server_name$request_uri;
+        }
+        location ~ /.well-known {
+            allow all;
+        }
+    }
+server
+    {
+        listen 443 ssl;
+        server_name split-legacy.example.com;
+        root /tmp/split-legacy;
+        index index.html;
+        ssl_certificate /usr/local/nginx/conf/ssl/split-legacy.example.com/fullchain.cer;
+        location ~ /.well-known {
+            allow all;
+        }
+    }
+EOF
+env LNMP_ASSUME_YES=1 \
+    ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+    LNMP_BACKUP_ROOT="${TEST_TMP}/backups" \
+    bash "${REPO_DIR}/tools/ssl.sh" repair >"${TEST_TMP}/split-repair-output" 2>&1
+assert_eq 2 "$(grep -Fc 'location ^~ /.well-known/acme-challenge/' "$SPLIT_CONF")" \
+    'split legacy HTTP and HTTPS ACME challenge locations'
+if grep -Fq 'if ($scheme = http)' "$SPLIT_CONF"; then
+    fail 'split legacy scheme redirect was not migrated'
+fi
+grep -Fq 'if ($request_uri !~ "^/\\.well-known/acme-challenge/") {' "$SPLIT_CONF" \
+    || fail 'split legacy redirect migration must exempt HTTP-01'
+grep -Fq 'return 301 https://$server_name$request_uri;' "$SPLIT_CONF" \
+    || fail 'split legacy redirect target was not preserved'
+grep -Fq 'Backup:' "${TEST_TMP}/split-repair-output" \
+    || fail 'split legacy repair output must identify the migration backup'
+
 ROLLBACK_CONF="${VHOST_TEST_DIR}/conf/rollback.example.com.conf"
 cat > "$ROLLBACK_CONF" <<'EOF'
 server {
