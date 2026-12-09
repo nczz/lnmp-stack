@@ -25,6 +25,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && systemctl mask \
         dev-hugepages.mount \
+        getty.target \
         sys-fs-fuse-connections.mount \
         systemd-remount-fs.service \
         systemd-modules-load.service \
