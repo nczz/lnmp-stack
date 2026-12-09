@@ -167,8 +167,18 @@ crowdsec_validate_machine_credentials_target "${TEST_TMP}/machine-duplicate-url.
 rc=$?
 set -e
 assert_eq 64 "$rc" 'duplicate machine credential URL rejection code'
+grep -Fq 'ProtectHome=tmpfs' "${REPO_DIR}/conf/crowdsec/crowdsec.service" \
+    || fail 'CrowdSec service does not selectively expose Nginx logs'
 grep -Fq 'BindReadOnlyPaths=/home/wwwlogs' "${REPO_DIR}/conf/crowdsec/crowdsec.service" \
     || fail 'CrowdSec service cannot read Nginx logs'
+
+HUB_INSTALL_LOG="${TEST_TMP}/hub-install.log"
+_crowdsec_run_cscli() { printf '%s\n' "$*" >> "$HUB_INSTALL_LOG"; }
+_crowdsec_install_hub
+assert_line 'parsers install crowdsecurity/syslog-logs' "$HUB_INSTALL_LOG" \
+    'raw Nginx log parser install'
+# shellcheck source=/dev/null
+source "${REPO_DIR}/lib/crowdsec.sh"
 
 mkdir -p "${TEST_TMP}/render"
 crowdsec_render_config standalone '127.0.0.1:8080' "${TEST_TMP}/render/standalone.yaml"

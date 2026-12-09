@@ -214,6 +214,7 @@ rm -f /usr/local/nginx/conf/rewrite/e2e-broken.conf
 "$NGINX" -t
 systemctl is-active --quiet nginx
 
+install -o www -g www -m 0640 /dev/null /home/wwwlogs/crowdsec-e2e.log
 # Install and validate the real pinned CrowdSec engine, Hub content, AppSec,
 # local LAPI, Lua bouncer, and systemd service. The live Hub CDN may return a
 # transient 503; retry exactly once only for the documented EX_TEMPFAIL code.
@@ -234,6 +235,24 @@ systemctl is-active --quiet nginx
 lnmp crowdsec inspect
 "$CROWDSEC" -c /etc/crowdsec/config.yaml -t -error
 "$CSCLI" -c /etc/crowdsec/config.yaml lapi status
+crowdsec_pid=$(systemctl show crowdsec -p MainPID --value)
+nsenter -t "$crowdsec_pid" -m -- head -c 1 \
+    /home/wwwlogs/crowdsec-e2e.log >/dev/null \
+    || fail 'CrowdSec service sandbox cannot read Nginx logs'
+printf '%s\n' \
+    '127.0.0.1 - - [10/Dec/2026:01:00:00 +0000] "GET / HTTP/1.1" 200 2 "-" "lnmp-crowdsec-e2e"' \
+    >> /home/wwwlogs/crowdsec-e2e.log
+acquisition_seen=0
+for _ in {1..20}; do
+    if "$CSCLI" -c /etc/crowdsec/config.yaml metrics show acquisition \
+        | awk -F '|' '$2 ~ /crowdsec-e2e[.]log/ && ($4 + 0) > 0 { found = 1 } END { exit !found }'; then
+        acquisition_seen=1
+        break
+    fi
+    sleep 0.5
+done
+(( acquisition_seen == 1 )) \
+    || fail 'CrowdSec did not acquire the Nginx log line'
 "$CSCLI" -c /etc/crowdsec/config.yaml collections list -o raw \
     > /tmp/lnmp-e2e-collections.txt
 for collection in \

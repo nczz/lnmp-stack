@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### CrowdSec Log Acquisition
+
+- Keep `/home` hidden inside the CrowdSec service sandbox while re-exposing
+  `/home/wwwlogs` read-only, so the engine can acquire Nginx logs without
+  exposing hosted application trees.
+- Exercise the real systemd mount namespace and parsed acquisition metrics in
+  the privileged integration harness.
+- Install CrowdSec's raw syslog/non-syslog parser explicitly, allowing the
+  enabled Nginx parser to consume direct `/home/wwwlogs/*.log` acquisition.
+
 ## v1.7.40 — 2026-12-09
 
 ### WordPress Plugin Discovery Hardening

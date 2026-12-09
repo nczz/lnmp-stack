@@ -318,7 +318,10 @@ _crowdsec_install_engine_files() {
 }
 
 _crowdsec_install_hub() {
-    local collection
+    local collection parser
+    local -a parsers=(
+        crowdsecurity/syslog-logs
+    )
     local -a collections=(
         crowdsecurity/nginx
         crowdsecurity/appsec-virtual-patching
@@ -327,6 +330,11 @@ _crowdsec_install_hub() {
     )
     CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
         || return "$EX_TEMPFAIL"
+    for parser in "${parsers[@]}"; do
+        CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 \
+            _crowdsec_run_cscli parsers install "$parser" \
+            || return "$EX_TEMPFAIL"
+    done
     for collection in "${collections[@]}"; do
         CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 \
             _crowdsec_run_cscli collections install "$collection" \
