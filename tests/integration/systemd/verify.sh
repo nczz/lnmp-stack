@@ -304,8 +304,8 @@ systemctl restart crowdsec nginx
 systemctl is-active --quiet crowdsec
 systemctl is-active --quiet nginx
 lnmp crowdsec inspect
-lnmp crowdsec rules schedule status \
-    | grep -Fq 'Schedule units: not installed' \
+schedule_status=$(lnmp crowdsec rules schedule status)
+grep -Fq 'Schedule units: not installed' <<< "$schedule_status" \
     || fail 'CrowdSec rule schedule changed without explicit opt-in'
 lnmp --yes crowdsec rules schedule enable
 systemctl is-enabled --quiet lnmp-crowdsec-rules-update.timer
@@ -313,7 +313,8 @@ systemctl is-active --quiet lnmp-crowdsec-rules-update.timer
 systemctl start lnmp-crowdsec-rules-update.service
 grep -Eq '^result=(current|updated)$' /var/lib/lnmp/crowdsec-rules-update.state \
     || fail 'scheduled CrowdSec update state is missing'
-lnmp crowdsec rules schedule status | grep -Fq 'Timer enabled: enabled' \
+schedule_status=$(lnmp crowdsec rules schedule status)
+grep -Fq 'Timer enabled: enabled' <<< "$schedule_status" \
     || fail 'enabled CrowdSec rule schedule status is incorrect'
 lnmp --yes crowdsec rules schedule disable
 if systemctl is-enabled --quiet lnmp-crowdsec-rules-update.timer \
