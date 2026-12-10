@@ -293,9 +293,13 @@ lnmp --yes crowdsec allow add 192.0.2.10
 "$CSCLI" -c /etc/crowdsec/config.yaml allowlists inspect lnmp-good-actors \
     | grep -Fq '192.0.2.10' || fail 'operator allowlist entry is missing'
 lnmp --yes crowdsec rules update
-find /var/backups/lnmp -maxdepth 2 -name status \
-    -path '*-crowdsec-rules-*' -exec grep -Fqx completed {} \; -print | grep -q . \
-    || fail 'successful CrowdSec rules update evidence is missing'
+grep -Eq '^result=(current|updated)$' /var/lib/lnmp/crowdsec-rules-update.state \
+    || fail 'successful CrowdSec rules update state is missing'
+if grep -Fqx 'result=updated' /var/lib/lnmp/crowdsec-rules-update.state; then
+    find /var/backups/lnmp -maxdepth 2 -name status \
+        -path '*-crowdsec-rules-*' -exec grep -Fqx completed {} \; -print | grep -q . \
+        || fail 'updated CrowdSec rules backup evidence is missing'
+fi
 systemctl restart crowdsec nginx
 systemctl is-active --quiet crowdsec
 systemctl is-active --quiet nginx
