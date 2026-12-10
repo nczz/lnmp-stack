@@ -682,7 +682,7 @@ assert_eq 2 "$(grep -Fc 'location ^~ /.well-known/acme-challenge/' "$SPLIT_CONF"
 if grep -Fq 'if ($scheme = http)' "$SPLIT_CONF"; then
     fail 'split legacy scheme redirect was not migrated'
 fi
-grep -Fq 'if ($request_uri !~ "^/\\.well-known/acme-challenge/") {' "$SPLIT_CONF" \
+grep -Fq 'if ($request_uri !~ "^/\.well-known/acme-challenge/") {' "$SPLIT_CONF" \
     || fail 'split legacy redirect migration must exempt HTTP-01'
 grep -Fq 'return 301 https://$server_name$request_uri;' "$SPLIT_CONF" \
     || fail 'split legacy redirect target was not preserved'
@@ -722,6 +722,37 @@ cmp -s "${TEST_TMP}/rollback.before" "$ROLLBACK_CONF" \
     || fail 'failed Nginx validation must restore the original vhost'
 grep -Fq 'original files were restored' "${TEST_TMP}/rollback-output" \
     || fail 'rollback diagnostic must identify restoration'
+
+MIXED_CONF="${VHOST_TEST_DIR}/conf/mixed-legacy.example.com.conf"
+cat > "$MIXED_CONF" <<'EOF'
+server {
+    listen 80;
+    listen 443 ssl;
+    server_name mixed-legacy.example.com;
+    ssl_certificate /usr/local/nginx/conf/ssl/mixed-legacy.example.com/fullchain.cer;
+    if ($scheme = http) {
+        return 301 https://$host$request_uri;
+    }
+}
+EOF
+cp "$MIXED_CONF" "${TEST_TMP}/mixed.before"
+set +e
+env LNMP_ASSUME_YES=1 \
+    ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+    LNMP_BACKUP_ROOT="${TEST_TMP}/mixed-backups" \
+    bash "${REPO_DIR}/tools/ssl.sh" repair >"${TEST_TMP}/mixed-output" 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'mixed HTTP/HTTPS redirect refusal code'
+cmp -s "${TEST_TMP}/mixed.before" "$MIXED_CONF" \
+    || fail 'mixed HTTP/HTTPS redirect refusal changed the vhost'
+[[ ! -e "${TEST_TMP}/mixed-backups" ]] \
+    || fail 'mixed HTTP/HTTPS redirect refusal created a transaction'
+grep -Fq 'Cannot safely repair a mixed HTTP/HTTPS' "${TEST_TMP}/mixed-output" \
+    || fail 'mixed HTTP/HTTPS redirect refusal diagnostic missing'
+rm -f "$MIXED_CONF"
+
 
 
 # Fresh acme.sh bootstrap consumes the dedicated source cache, not the checkout.

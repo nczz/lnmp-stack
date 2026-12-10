@@ -640,26 +640,32 @@ effect immediately:
 lnmp --yes crowdsec allow add 192.0.2.0/24
 ```
 
-Hub content updates do not reinstall binaries and are transactional:
+Hub content updates and existing-install repair are separate, transactional
+operations:
 
 ```bash
 lnmp crowdsec status
 lnmp crowdsec inspect
+lnmp --yes crowdsec repair
 lnmp --yes crowdsec rules update
 ```
+
+`crowdsec repair` idempotently reconciles the managed systemd sandbox and the
+required raw-log parser. It stops only a healthy existing engine, preserves a
+root-only copy of the service unit plus complete managed configuration and data
+trees, and restores all three with service-health proof on failure.
 
 Rule updates briefly stop CrowdSec so a consistent root-only backup can cover
 the complete managed configuration and data trees. LNMP then updates the Hub,
 validates the complete engine configuration, restarts only a healthy service,
 and restores both trees plus service health on failure or termination. The
-Nginx bouncer remains fail-open while LAPI is unavailable. A failed rule or
-firewall rollback is retained and reported as `rollback-failed` or exit `75`,
-respectively. Interrupted fresh
-installations remove only paths and version state proven absent at preflight;
-pre-existing role/version records are rejected. The systemd sandbox exposes
-`/home/wwwlogs` read-only so Nginx acquisition remains functional without
-exposing hosted application trees. Engine and bouncer binaries remain immutable
-pins in `versions.conf`.
+Nginx bouncer remains fail-open while LAPI is unavailable. A failed repair,
+rule, or firewall rollback is retained and reported as `rollback-failed` or
+exit `75`, respectively. Interrupted fresh installations remove only paths and
+version state proven absent at preflight; pre-existing role/version records are
+rejected. The systemd sandbox exposes `/home/wwwlogs` read-only so Nginx
+acquisition remains functional without exposing hosted application trees.
+Engine and bouncer binaries remain immutable pins in `versions.conf`.
 The official engine release pin is currently x86_64; other architectures stop
 with exit 69 rather than installing an unreviewed build.
 

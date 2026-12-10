@@ -232,6 +232,7 @@ fi
 systemctl is-enabled crowdsec >/dev/null
 systemctl is-active --quiet crowdsec
 systemctl is-active --quiet nginx
+lnmp --yes crowdsec repair
 lnmp crowdsec inspect
 "$CROWDSEC" -c /etc/crowdsec/config.yaml -t -error
 "$CSCLI" -c /etc/crowdsec/config.yaml lapi status
@@ -299,6 +300,7 @@ systemctl restart crowdsec nginx
 systemctl is-active --quiet crowdsec
 systemctl is-active --quiet nginx
 lnmp crowdsec inspect
+rm -f /home/wwwlogs/crowdsec-e2e.log
 wait_http_code 200 127.0.0.1 managed.e2e.test
 
 # Cloudflare remains an optional layer: all local protections above were

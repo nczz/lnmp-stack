@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v1.7.41 — 2026-12-10
 
 ### CrowdSec Log Acquisition
 
@@ -13,12 +13,17 @@ All notable changes to this project are documented in this file.
   the privileged integration harness.
 - Install CrowdSec's raw syslog/non-syslog parser explicitly, allowing the
   enabled Nginx parser to consume direct `/home/wwwlogs/*.log` acquisition.
+- Add an explicit, idempotent `lnmp --yes crowdsec repair` transaction for
+  existing installations, with protected service/configuration/data backups,
+  parser reconciliation, health verification, and complete rollback.
 
 ### Legacy ACME Repair
 
 - Reconcile split-line legacy `server` blocks and `$scheme = http` redirects,
   preserving their redirect target while exempting HTTP-01 and adding explicit
   challenge locations to both HTTP and HTTPS servers.
+- Refuse mixed HTTP/HTTPS legacy redirect blocks before mutation because the
+  safe repair requires an operator-reviewed listener split.
 
 ## v1.7.40 — 2026-12-09
 

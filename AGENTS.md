@@ -562,16 +562,21 @@ hardening remains active. ACME HTTP-01 paths always bypass remediation.
 Default profiles emit bans only; API/webhook sites MUST NOT receive browser
 CAPTCHA. Maintained good-actor content is installed for verified crawlers.
 
-Use `lnmp --yes crowdsec rules update` for dynamic Hub content. It briefly
-stops CrowdSec, backs up the complete managed configuration and data trees,
-updates and validates the Hub, and restarts only a healthy service. Failure or
+Use `lnmp --yes crowdsec repair` after updating project code on an existing
+managed installation. It reconciles the managed service sandbox and required
+raw-log parser, preserving root-only copies of the service unit, configuration,
+and data. Failure or termination MUST restore all three and service health; an
+unproved restoration MUST be recorded as `rollback-failed`.
+
+Use `lnmp --yes crowdsec rules update` for dynamic Hub content. It briefly stops
+CrowdSec, backs up the complete managed configuration and data trees, updates
+and validates the Hub, and restarts only a healthy service. Failure or
 termination restores both trees and service health; an unproved restoration
 MUST be recorded as `rollback-failed`. The Nginx bouncer remains fail-open
-while LAPI is unavailable. Use `lnmp --yes crowdsec allow add <IP-or-CIDR>`
-on a standalone host
-or controller for immediate operator allowlists; nodes consume controller
-state and reject local allowlist mutation. Binary changes remain
-pinned-version upgrades, not rule updates.
+while LAPI is unavailable. Use `lnmp --yes crowdsec allow add <IP-or-CIDR>` on
+a standalone host or controller for immediate operator allowlists; nodes
+consume controller state and reject local allowlist mutation. Binary changes
+remain pinned-version upgrades, not rule updates.
 
 ---
 

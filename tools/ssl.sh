@@ -491,6 +491,73 @@ _managed_https_server_exists() {
     ' "$vhost_conf"
 }
 
+_mixed_scheme_redirect_server_exists() {
+    local vhost_conf="$1"
+    awk '
+        function brace_delta(text, copy, opens, closes) {
+            copy = text
+            opens = gsub(/\{/, "{", copy)
+            copy = text
+            closes = gsub(/\}/, "}", copy)
+            return opens - closes
+        }
+        function endpoint_is_443(endpoint, address, count, octets, i) {
+            if (endpoint == "443") return 1
+            if (endpoint ~ /^\[[0-9A-Fa-f:.]+\]:443$/) return 1
+            if (endpoint !~ /:443$/) return 0
+            address = endpoint
+            sub(/:443$/, "", address)
+            count = split(address, octets, ".")
+            if (count != 4) return 0
+            for (i = 1; i <= count; i++) {
+                if (octets[i] !~ /^[0-9]+$/ || octets[i] > 255) return 0
+            }
+            return 1
+        }
+        function ssl_listener(text, value, count, fields, endpoint, i) {
+            value = text
+            sub(/[[:space:]]*#.*/, "", value)
+            if (value !~ /^[[:space:]]*listen[[:space:]]+[^;]+;[[:space:]]*$/) return 0
+            sub(/^[[:space:]]*listen[[:space:]]+/, "", value)
+            sub(/;[[:space:]]*$/, "", value)
+            count = split(value, fields, /[[:space:]]+/)
+            endpoint = fields[1]
+            if (!endpoint_is_443(endpoint)) return 0
+            for (i = 2; i <= count; i++) {
+                if (fields[i] == "ssl") return 1
+            }
+            return 0
+        }
+        function server_start(text) {
+            return text ~ /^[[:space:]]*server([[:space:]]*\{[[:space:]]*)?$/
+        }
+        !in_server && server_start($0) {
+            in_server = 1
+            depth = 0
+            opened = 0
+            has_ssl = 0
+            has_scheme_redirect = 0
+        }
+        in_server {
+            before_depth = depth
+            delta = brace_delta($0)
+            if (delta > 0) opened = 1
+            if (ssl_listener($0)) has_ssl = 1
+            if (before_depth == 1 &&
+                    $0 ~ /^[[:space:]]*if[[:space:]]*\(\$scheme[[:space:]]*=[[:space:]]*http\)[[:space:]]*\{[[:space:]]*$/) {
+                has_scheme_redirect = 1
+            }
+            depth += delta
+            if (opened && depth == 0) {
+                if (has_ssl && has_scheme_redirect) found = 1
+                in_server = 0
+            }
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$vhost_conf"
+}
+
+
 
 # Rewrite only project-generated structural patterns. The parser tracks Nginx
 # server-block depth so an operator-owned redirect inside a location is never
@@ -711,6 +778,16 @@ ssl_repair() {
                 && ! grep -Fq "return 301 https://\$host\$request_uri;" "$vhost_conf"; then
             continue
         fi
+        _mixed_scheme_redirect_server_exists "$vhost_conf" \
+            && die_code "$EX_USAGE" \
+                "Cannot safely repair a mixed HTTP/HTTPS \$scheme redirect block: ${vhost_conf}"
+    done
+    for vhost_conf in "${VHOST_DIR}"/*.conf; do
+        [[ -f "$vhost_conf" && ! -L "$vhost_conf" ]] || continue
+        if ! grep -Fq '/usr/local/nginx/conf/ssl/' "$vhost_conf" \
+                && ! grep -Fq "return 301 https://\$host\$request_uri;" "$vhost_conf"; then
+            continue
+        fi
         if _rewrite_managed_vhost "$vhost_conf" "" "$backup_dir"; then
             changed=$((changed + 1))
         fi
@@ -891,6 +968,9 @@ _apply_ssl_vhost() (
         || die_code "$EX_UNAVAILABLE" "Nginx service is not active; refusing vhost mutation."
     "$NGINX_BIN" -t >/dev/null 2>&1 \
         || die_code "$EX_UNAVAILABLE" "Existing Nginx configuration is invalid; refusing vhost mutation."
+    _mixed_scheme_redirect_server_exists "$vhost_conf" \
+        && die_code "$EX_USAGE" \
+            "Cannot safely repair a mixed HTTP/HTTPS \$scheme redirect block: ${vhost_conf}"
 
     backup_dir="$(_vhost_repair_backup_dir)"
     # shellcheck disable=SC2329 # Invoked indirectly by EXIT.

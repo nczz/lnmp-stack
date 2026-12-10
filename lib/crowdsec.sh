@@ -908,6 +908,132 @@ crowdsec_rules_update() (
     printf 'CrowdSec rules updated.\nBackup: %s\n' "$backup_dir"
 )
 
+_crowdsec_restore_repair() {
+    local backup_dir="$1"
+    if "$CROWDSEC_SYSTEMCTL" stop crowdsec \
+            && rm -rf -- "$CROWDSEC_CONFIG_DIR" "$CROWDSEC_DATA_DIR" \
+            && cp -a "${backup_dir}/config" "$CROWDSEC_CONFIG_DIR" \
+            && cp -a "${backup_dir}/data" "$CROWDSEC_DATA_DIR" \
+            && cp -p "${backup_dir}/crowdsec.service" "$CROWDSEC_SERVICE_FILE" \
+            && "$CROWDSEC_SYSTEMCTL" daemon-reload \
+            && "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
+            && "$CROWDSEC_SYSTEMCTL" start crowdsec \
+            && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec \
+            && _crowdsec_run_cscli lapi status >/dev/null; then
+        printf 'rolled-back\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        printf 'CrowdSec repair failed and was rolled back. Backup: %s\n' \
+            "$backup_dir" >&2
+        return 0
+    fi
+    printf 'rollback-failed\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf 'CrowdSec repair failed; rollback health verification also failed. Backup: %s\n' \
+        "$backup_dir" >&2
+    return 1
+}
+
+crowdsec_repair() (
+    local parser='crowdsecurity/syslog-logs' role
+    local candidate='' backup_dir='' parser_current=0 service_current=0
+    local service_stopped=0 mutation_started=0 committed=0
+
+    # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
+    _crowdsec_repair_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        [[ -z "$candidate" ]] || rm -f -- "$candidate"
+        if (( mutation_started != 0 && committed == 0 )); then
+            _crowdsec_restore_repair "$backup_dir" || exit_code=$EX_TEMPFAIL
+        elif (( service_stopped != 0 && committed == 0 )); then
+            if "$CROWDSEC_SYSTEMCTL" start crowdsec \
+                    && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec; then
+                printf 'failed\n' > "${backup_dir}/status"
+            else
+                printf 'rollback-failed\n' > "${backup_dir}/status"
+                exit_code=$EX_TEMPFAIL
+            fi
+            chmod 0600 "${backup_dir}/status"
+        fi
+        exit "$exit_code"
+    }
+    trap _crowdsec_repair_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    [[ -x "$CSCLI_BIN" && -x "$CROWDSEC_BIN" \
+        && -f "${CROWDSEC_CONFIG_DIR}/config.yaml" \
+        && -d "${CROWDSEC_CONFIG_DIR}/hub" \
+        && ! -L "$CROWDSEC_CONFIG_DIR" \
+        && ! -L "${CROWDSEC_CONFIG_DIR}/hub" \
+        && -d "$CROWDSEC_DATA_DIR" \
+        && ! -L "$CROWDSEC_DATA_DIR" \
+        && -f "$CROWDSEC_SERVICE_FILE" \
+        && ! -L "$CROWDSEC_SERVICE_FILE" \
+        && -f "$CROWDSEC_ROLE_FILE" \
+        && ! -L "$CROWDSEC_ROLE_FILE" ]] || return "$EX_UNAVAILABLE"
+    IFS= read -r role < "$CROWDSEC_ROLE_FILE"
+    crowdsec_validate_role "$role" >/dev/null 2>&1 || {
+        printf 'CrowdSec managed role state is invalid.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
+        || return "$EX_UNAVAILABLE"
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_UNAVAILABLE"
+    _crowdsec_run_cscli lapi status >/dev/null || return "$EX_UNAVAILABLE"
+
+    candidate=$(mktemp "${CROWDSEC_SERVICE_FILE}.repair.XXXXXX") || return 1
+    _crowdsec_render_service "$candidate" || return 1
+    chmod 0644 "$candidate" || return 1
+    cmp -s "$candidate" "$CROWDSEC_SERVICE_FILE" && service_current=1
+    if _crowdsec_run_cscli parsers inspect "$parser" >/dev/null 2>&1; then
+        parser_current=1
+    fi
+    if (( service_current != 0 && parser_current != 0 )); then
+        printf 'CrowdSec repair: no migration required.\n'
+        return 0
+    fi
+
+    install -d -m 0700 "$CROWDSEC_BACKUP_ROOT" || return 1
+    backup_dir=$(mktemp -d "${CROWDSEC_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-crowdsec-repair-XXXXXX") \
+        || return 1
+    chmod 0700 "$backup_dir" || return 1
+    printf 'pending\n' > "${backup_dir}/status" || return 1
+    chmod 0600 "${backup_dir}/status" || return 1
+    service_stopped=1
+    "$CROWDSEC_SYSTEMCTL" stop crowdsec || return "$EX_TEMPFAIL"
+    cp -a "$CROWDSEC_CONFIG_DIR" "${backup_dir}/config" || return 1
+    cp -a "$CROWDSEC_DATA_DIR" "${backup_dir}/data" || return 1
+    cp -p "$CROWDSEC_SERVICE_FILE" "${backup_dir}/crowdsec.service" || return 1
+    mutation_started=1
+
+    if (( service_current == 0 )); then
+        mv -- "$candidate" "$CROWDSEC_SERVICE_FILE" || return 1
+        candidate=''
+    fi
+    if (( parser_current == 0 )); then
+        CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
+            || return "$EX_TEMPFAIL"
+        CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli parsers install "$parser" \
+            || return "$EX_TEMPFAIL"
+    fi
+    _crowdsec_run_cscli parsers inspect "$parser" >/dev/null 2>&1 \
+        || return "$EX_TEMPFAIL"
+    "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
+        || return "$EX_TEMPFAIL"
+    "$CROWDSEC_SYSTEMCTL" daemon-reload || return "$EX_TEMPFAIL"
+    "$CROWDSEC_SYSTEMCTL" start crowdsec || return "$EX_TEMPFAIL"
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_TEMPFAIL"
+    _crowdsec_run_cscli lapi status >/dev/null || return "$EX_TEMPFAIL"
+    printf 'completed\n' > "${backup_dir}/status" || return 1
+    chmod 0600 "${backup_dir}/status" || return 1
+    committed=1
+    service_stopped=0
+    printf 'CrowdSec service and log parser repaired.\nBackup: %s\n' "$backup_dir"
+)
+
+
 crowdsec_allow_add() {
     local role=uninstalled
     [[ -r "$CROWDSEC_ROLE_FILE" ]] && role=$(cat "$CROWDSEC_ROLE_FILE")

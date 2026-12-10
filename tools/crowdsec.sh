@@ -19,6 +19,7 @@ show_usage() {
 Usage:
   lnmp crowdsec install [options]
   lnmp crowdsec {status|inspect}
+  lnmp --yes crowdsec repair
   lnmp crowdsec rules update
   lnmp crowdsec allow add <IP-or-CIDR>
 
@@ -43,7 +44,8 @@ The pinned Nginx bouncer requires an existing Lua-enabled Nginx build. Install
 never recompiles Nginx or changes an existing CrowdSec deployment implicitly.
 Credential files must be operator-owned, non-symlink regular files with no
 group/other permissions. Secrets are never accepted directly on the command
-line. Rule updates are transactional and retain a root-only rollback copy.
+line. Repair and rule updates are transactional and retain root-only rollback
+copies.
 EOF
 }
 
@@ -112,6 +114,12 @@ case "${1:-}" in
         shift
         [[ $# -eq 0 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec inspect'
         crowdsec_inspect
+        ;;
+    repair)
+        shift
+        [[ $# -eq 0 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec repair'
+        check_root
+        crowdsec_repair
         ;;
     rules)
         shift

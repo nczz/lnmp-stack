@@ -174,6 +174,7 @@ grep -Fq 'BindReadOnlyPaths=/home/wwwlogs' "${REPO_DIR}/conf/crowdsec/crowdsec.s
 
 HUB_INSTALL_LOG="${TEST_TMP}/hub-install.log"
 _crowdsec_run_cscli() { printf '%s\n' "$*" >> "$HUB_INSTALL_LOG"; }
+# shellcheck disable=SC2218  # The sourced implementation is intentionally exercised before reloading it.
 _crowdsec_install_hub
 assert_line 'parsers install crowdsecurity/syslog-logs' "$HUB_INSTALL_LOG" \
     'raw Nginx log parser install'
@@ -244,6 +245,14 @@ printf '%s\n' 'common: {}' > "${CROWDSEC_CONFIG_DIR}/config.yaml"
 cat > "$CSCLI_BIN" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_CSCLI_LOG"
+parser_state="${CROWDSEC_CONFIG_DIR}/hub/syslog-parser-installed"
+if [[ "$*" == *'parsers inspect crowdsecurity/syslog-logs'* ]]; then
+    [[ -f "$parser_state" ]]
+    exit
+fi
+if [[ "$*" == *'parsers install crowdsecurity/syslog-logs'* ]]; then
+    : > "$parser_state"
+fi
 if [[ "$*" == *'hub update'* ]]; then
     printf '%s\n' changed > "$CROWDSEC_CONFIG_DIR/hub/marker"
     rm -f "$CROWDSEC_CONFIG_DIR/scenarios/marker"
@@ -270,6 +279,11 @@ if [[ "$*" = 'restart crowdsec' ]]; then
     : > "$FAKE_CROWDSEC_ACTIVE"
 fi
 if [[ "$*" = 'start crowdsec' && "${FAKE_RELOAD_FAIL:-0}" = 1 ]]; then exit 1; fi
+if [[ "$*" = 'start crowdsec' && "${FAKE_START_FAIL_ONCE:-0}" = 1 \
+        && ! -e "$FAKE_START_FAILURE_USED" ]]; then
+    : > "$FAKE_START_FAILURE_USED"
+    exit 1
+fi
 if [[ "$*" = 'start crowdsec' ]]; then : > "$FAKE_CROWDSEC_ACTIVE"; fi
 if [[ "$*" = 'is-active --quiet crowdsec' ]]; then [[ -f "$FAKE_CROWDSEC_ACTIVE" ]]; exit; fi
 if [[ "$*" = 'reload nginx' && "${FAKE_NGINX_RELOAD_FAIL:-0}" = 1 ]]; then exit 1; fi
@@ -283,6 +297,7 @@ chmod +x "$CSCLI_BIN" "$CROWDSEC_BIN" "$CROWDSEC_SYSTEMCTL" "$CROWDSEC_NGINX_BIN
 export FAKE_CSCLI_LOG="${TEST_TMP}/cscli.log"
 export FAKE_SYSTEMCTL_LOG="${TEST_TMP}/systemctl.log"
 export FAKE_CROWDSEC_ACTIVE="${TEST_TMP}/crowdsec-active"
+export FAKE_START_FAILURE_USED="${TEST_TMP}/start-failure-used"
 
 export FAKE_ENGINE_ACTIVE="${TEST_TMP}/engine-active"
 : > "$FAKE_CROWDSEC_ACTIVE"
@@ -341,6 +356,41 @@ assert_eq 75 "$rc" 'failed rollback update code'
 ROLLBACK_FAILED_STATUS=$(find "$CROWDSEC_BACKUP_ROOT" -type f -name status \
     -exec grep -l '^rollback-failed$' {} + | tail -n 1)
 [[ -n "$ROLLBACK_FAILED_STATUS" ]] || fail 'rules rollback failure status missing'
+
+: > "$FAKE_CROWDSEC_ACTIVE"
+mkdir -p "$(dirname "$CROWDSEC_SERVICE_FILE")" "$(dirname "$CROWDSEC_ROLE_FILE")"
+printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
+printf '%s\n' '[Service]' 'ProtectHome=true' > "$CROWDSEC_SERVICE_FILE"
+rm -f "${CROWDSEC_CONFIG_DIR}/hub/syslog-parser-installed"
+crowdsec_repair > "${TEST_TMP}/repair-success.out"
+REPAIR_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/repair-success.out")
+assert_eq completed "$(cat "${REPAIR_BACKUP}/status")" 'successful repair status'
+assert_line 'ProtectHome=tmpfs' "$CROWDSEC_SERVICE_FILE" 'repaired service sandbox'
+[[ -f "${CROWDSEC_CONFIG_DIR}/hub/syslog-parser-installed" ]] \
+    || fail 'repair did not install the raw log parser'
+repair_count=$(find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d \
+    -name '*-crowdsec-repair-*' | wc -l | tr -d ' ')
+crowdsec_repair > "${TEST_TMP}/repair-current.out"
+assert_eq "$repair_count" "$(find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d \
+    -name '*-crowdsec-repair-*' | wc -l | tr -d ' ')" 'idempotent repair backup count'
+grep -Fq 'no migration required' "${TEST_TMP}/repair-current.out" \
+    || fail 'idempotent repair did not report current state'
+
+printf '%s\n' '[Service]' 'ProtectHome=true' > "$CROWDSEC_SERVICE_FILE"
+rm -f "${CROWDSEC_CONFIG_DIR}/hub/syslog-parser-installed" "$FAKE_START_FAILURE_USED"
+export FAKE_START_FAIL_ONCE=1
+set +e
+crowdsec_repair > "${TEST_TMP}/repair-fail.out" 2> "${TEST_TMP}/repair-fail.err"
+rc=$?
+set -e
+unset FAKE_START_FAIL_ONCE
+assert_eq 75 "$rc" 'failed repair code'
+assert_line 'ProtectHome=true' "$CROWDSEC_SERVICE_FILE" 'failed repair service rollback'
+[[ ! -e "${CROWDSEC_CONFIG_DIR}/hub/syslog-parser-installed" ]] \
+    || fail 'failed repair retained parser mutation'
+REPAIR_ROLLBACK=$(awk -F 'Backup: ' '/Backup: / {print $2}' "${TEST_TMP}/repair-fail.err")
+assert_eq rolled-back "$(cat "${REPAIR_ROLLBACK}/status")" 'failed repair rollback status'
+
 
 set +e
 crowdsec_allow_add 'not-an-ip' >/dev/null 2>&1
