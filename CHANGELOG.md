@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.42 — 2026-12-10
+
+### Scheduled CrowdSec Hub Updates
+
+- Add an explicit, opt-in daily systemd timer for standalone, controller, and
+  node roles, with a host-specific delay of up to six hours, persistent
+  catch-up after downtime, bounded runtime, and enable/status/disable commands.
+- Serialize manual and scheduled updates, probe the Hub index without stopping
+  a healthy engine, and avoid service interruption and backup churn when
+  managed content is already current.
+- Preserve the pre-probe index before every mutation, validate required
+  parsers and collections, require engine plus LAPI health after update and
+  rollback, and retain root-only attempt/result/backup/index-hash evidence.
+- Keep Hub-content scheduling independent from controller/node decision
+  sharing and leave every existing installation disabled until explicit
+  operator opt-in.
+
 ## v1.7.41 — 2026-12-10
 
 ### CrowdSec Log Acquisition

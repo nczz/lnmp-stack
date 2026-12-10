@@ -65,7 +65,11 @@ _lnmp_completion() {
             ;;
         rules)
             [[ "${COMP_WORDS[1]}" = "crowdsec" ]] \
-                && COMPREPLY=( $(compgen -W "update" -- "${cur}") )
+                && COMPREPLY=( $(compgen -W "update schedule" -- "${cur}") )
+            ;;
+        schedule)
+            [[ "${COMP_WORDS[1]}" = "crowdsec" && "${COMP_WORDS[2]}" = "rules" ]] \
+                && COMPREPLY=( $(compgen -W "enable status disable" -- "${cur}") )
             ;;
         allow)
             [[ "${COMP_WORDS[1]}" = "crowdsec" ]] \

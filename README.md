@@ -640,14 +640,19 @@ effect immediately:
 lnmp --yes crowdsec allow add 192.0.2.0/24
 ```
 
-Hub content updates and existing-install repair are separate, transactional
-operations:
+Hub content updates, their optional daily schedule, and existing-install repair
+are separate operations:
 
 ```bash
 lnmp crowdsec status
 lnmp crowdsec inspect
 lnmp --yes crowdsec repair
 lnmp --yes crowdsec rules update
+
+# Explicit opt-in. Existing installations remain unchanged until enabled.
+lnmp --yes crowdsec rules schedule enable
+lnmp crowdsec rules schedule status
+lnmp --yes crowdsec rules schedule disable
 ```
 
 `crowdsec repair` idempotently reconciles the managed systemd sandbox and the
@@ -655,17 +660,31 @@ required raw-log parser. It stops only a healthy existing engine, preserves a
 root-only copy of the service unit plus complete managed configuration and data
 trees, and restores all three with service-health proof on failure.
 
-Rule updates briefly stop CrowdSec so a consistent root-only backup can cover
-the complete managed configuration and data trees. LNMP then updates the Hub,
-validates the complete engine configuration, restarts only a healthy service,
-and restores both trees plus service health on failure or termination. The
-Nginx bouncer remains fail-open while LAPI is unavailable. A failed repair,
-rule, or firewall rollback is retained and reported as `rollback-failed` or
-exit `75`, respectively. Interrupted fresh installations remove only paths and
-version state proven absent at preflight; pre-existing role/version records are
-rejected. The systemd sandbox exposes `/home/wwwlogs` read-only so Nginx
-acquisition remains functional without exposing hosted application trees.
-Engine and bouncer binaries remain immutable pins in `versions.conf`.
+Manual and scheduled rule updates share one non-blocking lock. Each run first
+downloads only the Hub index while CrowdSec remains active. If the index is
+unchanged, required managed content is verified and the engine is not stopped.
+When content changed, LNMP restores the prior index, stops CrowdSec, captures a
+consistent root-only backup of the complete managed configuration and data
+trees, applies the new index, upgrades Hub content, validates required parsers
+and collections plus the complete engine configuration, then requires both
+service and LAPI health. Failure or termination restores both trees and proves
+LAPI health; the Nginx bouncer remains fail-open while LAPI is unavailable.
+
+The opt-in systemd timer runs daily with a stable host-specific delay of up to
+six hours, catches up after downtime, and records root-only last-attempt,
+last-success, result, backup, role, and Hub-index hash state. Standalone,
+controller, and node roles use the same content transaction. This does not
+interfere with controller/node decision sharing: Hub content remains local to
+each processing engine, while decisions continue through LAPI. Staggered node
+timers avoid a fleet-wide update window. The timer updates only Hub content;
+CrowdSec and bouncer binaries remain immutable pins in `versions.conf`.
+
+A failed repair, rule, or firewall rollback is retained and reported as
+`rollback-failed`; a failed schedule-unit rollback exits `75`. Interrupted
+fresh installations remove only paths and version state proven absent at
+preflight; pre-existing role/version records are rejected. The systemd sandbox
+exposes `/home/wwwlogs` read-only so Nginx acquisition remains functional
+without exposing hosted application trees.
 The official engine release pin is currently x86_64; other architectures stop
 with exit 69 rather than installing an unreviewed build.
 

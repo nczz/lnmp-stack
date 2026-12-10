@@ -20,7 +20,8 @@ Usage:
   lnmp crowdsec install [options]
   lnmp crowdsec {status|inspect}
   lnmp --yes crowdsec repair
-  lnmp crowdsec rules update
+  lnmp --yes crowdsec rules update
+  lnmp crowdsec rules schedule {enable|status|disable}
   lnmp crowdsec allow add <IP-or-CIDR>
 
 Install options:
@@ -123,9 +124,30 @@ case "${1:-}" in
         ;;
     rules)
         shift
-        [[ "${1:-}" = update && $# -eq 1 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec rules update'
-        check_root
-        crowdsec_rules_update
+        case "${1:-}" in
+            update)
+                [[ $# -eq 1 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec rules update'
+                check_root
+                crowdsec_rules_update
+                ;;
+            schedule)
+                [[ $# -eq 2 ]] \
+                    || die_code "$EX_USAGE" 'Usage: lnmp crowdsec rules schedule {enable|status|disable}'
+                case "$2" in
+                    enable)
+                        check_root
+                        crowdsec_rules_schedule_enable
+                        ;;
+                    status) crowdsec_rules_schedule_status ;;
+                    disable)
+                        check_root
+                        crowdsec_rules_schedule_disable
+                        ;;
+                    *) die_code "$EX_USAGE" 'Usage: lnmp crowdsec rules schedule {enable|status|disable}' ;;
+                esac
+                ;;
+            *) die_code "$EX_USAGE" 'Usage: lnmp crowdsec rules {update|schedule}' ;;
+        esac
         ;;
     allow)
         shift

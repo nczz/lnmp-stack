@@ -568,15 +568,28 @@ raw-log parser, preserving root-only copies of the service unit, configuration,
 and data. Failure or termination MUST restore all three and service health; an
 unproved restoration MUST be recorded as `rollback-failed`.
 
-Use `lnmp --yes crowdsec rules update` for dynamic Hub content. It briefly stops
-CrowdSec, backs up the complete managed configuration and data trees, updates
-and validates the Hub, and restarts only a healthy service. Failure or
-termination restores both trees and service health; an unproved restoration
-MUST be recorded as `rollback-failed`. The Nginx bouncer remains fail-open
-while LAPI is unavailable. Use `lnmp --yes crowdsec allow add <IP-or-CIDR>` on
-a standalone host or controller for immediate operator allowlists; nodes
-consume controller state and reject local allowlist mutation. Binary changes
-remain pinned-version upgrades, not rule updates.
+Use `lnmp --yes crowdsec rules update` for dynamic Hub content. Manual and
+scheduled updates share one non-blocking lock and first refresh only the Hub
+index while the engine remains active. An unchanged index MUST avoid a service
+stop and backup. A changed index MUST be restored before CrowdSec stops so the
+root-only backup covers the complete pre-update configuration and data trees.
+The transaction MUST validate required managed content, complete engine
+configuration, service health, and LAPI authentication. Failure or termination
+restores both trees plus LAPI health; an unproved restoration MUST be recorded
+as `rollback-failed`. The Nginx bouncer remains fail-open while LAPI is
+unavailable.
+
+`lnmp --yes crowdsec rules schedule enable` explicitly opts a standalone,
+controller, or node into the managed daily systemd timer with randomized
+per-host delay and persistent catch-up. Existing installations MUST remain
+disabled until that command runs. `status` reports timer and root-only update
+evidence; `disable` stops future runs without deleting the managed units.
+Scheduling updates Hub content only and MUST remain independent of shared LAPI
+decisions and pinned engine/bouncer binary upgrades.
+
+Use `lnmp --yes crowdsec allow add <IP-or-CIDR>` on a standalone host or
+controller for immediate operator allowlists; nodes consume controller state
+and reject local allowlist mutation.
 
 ---
 

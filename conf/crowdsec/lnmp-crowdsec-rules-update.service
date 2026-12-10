@@ -1,0 +1,23 @@
+# Managed by lnmp-stack.
+[Unit]
+Description=LNMP CrowdSec Hub content update
+Documentation=https://github.com/nczz/lnmp-stack
+Wants=network-online.target
+After=network-online.target crowdsec.service
+ConditionPathExists=/var/lib/lnmp/crowdsec-role
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/lnmp --yes crowdsec rules update
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+LockPersonality=true
+RestrictRealtime=true

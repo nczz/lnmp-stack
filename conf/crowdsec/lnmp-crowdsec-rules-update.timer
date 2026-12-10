@@ -1,0 +1,15 @@
+# Managed by lnmp-stack.
+[Unit]
+Description=Daily LNMP CrowdSec Hub content update
+Documentation=https://github.com/nczz/lnmp-stack
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=6h
+FixedRandomDelay=true
+AccuracySec=1h
+Persistent=true
+Unit=lnmp-crowdsec-rules-update.service
+
+[Install]
+WantedBy=timers.target

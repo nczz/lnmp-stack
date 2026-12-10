@@ -300,6 +300,22 @@ systemctl restart crowdsec nginx
 systemctl is-active --quiet crowdsec
 systemctl is-active --quiet nginx
 lnmp crowdsec inspect
+lnmp crowdsec rules schedule status \
+    | grep -Fq 'Schedule units: not installed' \
+    || fail 'CrowdSec rule schedule changed without explicit opt-in'
+lnmp --yes crowdsec rules schedule enable
+systemctl is-enabled --quiet lnmp-crowdsec-rules-update.timer
+systemctl is-active --quiet lnmp-crowdsec-rules-update.timer
+systemctl start lnmp-crowdsec-rules-update.service
+grep -Eq '^result=(current|updated)$' /var/lib/lnmp/crowdsec-rules-update.state \
+    || fail 'scheduled CrowdSec update state is missing'
+lnmp crowdsec rules schedule status | grep -Fq 'Timer enabled: enabled' \
+    || fail 'enabled CrowdSec rule schedule status is incorrect'
+lnmp --yes crowdsec rules schedule disable
+if systemctl is-enabled --quiet lnmp-crowdsec-rules-update.timer \
+        || systemctl is-active --quiet lnmp-crowdsec-rules-update.timer; then
+    fail 'CrowdSec rule schedule remained enabled after disable'
+fi
 rm -f /home/wwwlogs/crowdsec-e2e.log
 wait_http_code 200 127.0.0.1 managed.e2e.test
 

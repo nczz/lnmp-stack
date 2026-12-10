@@ -16,6 +16,10 @@ CROWDSEC_ENFORCEMENT_FILE="${CROWDSEC_ENFORCEMENT_FILE:-${LNMP_NGINX_CONF_DIR:-/
 CROWDSEC_SYSTEMCTL="${CROWDSEC_SYSTEMCTL:-systemctl}"
 CROWDSEC_NGINX_BIN="${CROWDSEC_NGINX_BIN:-/usr/local/nginx/sbin/nginx}"
 CROWDSEC_BACKUP_ROOT="${CROWDSEC_BACKUP_ROOT:-/var/backups/lnmp}"
+CROWDSEC_RULES_UPDATE_SERVICE_FILE="${CROWDSEC_RULES_UPDATE_SERVICE_FILE:-/etc/systemd/system/lnmp-crowdsec-rules-update.service}"
+CROWDSEC_RULES_UPDATE_TIMER_FILE="${CROWDSEC_RULES_UPDATE_TIMER_FILE:-/etc/systemd/system/lnmp-crowdsec-rules-update.timer}"
+CROWDSEC_RULES_UPDATE_STATE_FILE="${CROWDSEC_RULES_UPDATE_STATE_FILE:-/var/lib/lnmp/crowdsec-rules-update.state}"
+CROWDSEC_RULES_UPDATE_LOCK_FILE="${CROWDSEC_RULES_UPDATE_LOCK_FILE:-/run/lnmp/crowdsec-rules-update.lock}"
 
 crowdsec_validate_role() {
     case "$1" in
@@ -822,6 +826,61 @@ crowdsec_install() (
     printf 'CrowdSec %s installed with role %s.\n' "$CROWDSEC_VER" "$role"
 )
 
+_crowdsec_validate_required_hub_content() {
+    _crowdsec_run_cscli hub list --status installed --full -o raw \
+        | python3 -c '
+import csv
+import sys
+
+required = {
+    ("crowdsecurity/syslog-logs", "parsers"),
+    ("crowdsecurity/nginx", "collections"),
+    ("crowdsecurity/appsec-virtual-patching", "collections"),
+    ("crowdsecurity/appsec-generic-rules", "collections"),
+    ("crowdsecurity/whitelist-good-actors", "collections"),
+}
+installed = {
+    (row.get("name", ""), row.get("type", ""))
+    for row in csv.DictReader(sys.stdin)
+}
+missing = sorted(required - installed)
+if missing:
+    print(
+        "Required CrowdSec Hub content is missing: "
+        + ", ".join(name for name, _ in missing),
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+' || return "$EX_UNAVAILABLE"
+}
+
+_crowdsec_rules_state_value() {
+    local key="$1"
+    [[ -r "$CROWDSEC_RULES_UPDATE_STATE_FILE" ]] || return 1
+    awk -F= -v key="$key" '$1 == key { print substr($0, length(key) + 2); exit }' \
+        "$CROWDSEC_RULES_UPDATE_STATE_FILE"
+}
+
+_crowdsec_rules_state_write() {
+    local result="$1" attempt="$2" success="$3" backup="$4" index_hash="$5" role="$6"
+    local state_dir tmp
+    state_dir=$(dirname "$CROWDSEC_RULES_UPDATE_STATE_FILE") || return 1
+    install -d -m 0755 "$state_dir" || return 1
+    tmp=$(mktemp "${CROWDSEC_RULES_UPDATE_STATE_FILE}.tmp.XXXXXX") || return 1
+    if ! printf '%s\n' \
+            "result=${result}" \
+            "role=${role}" \
+            "last_attempt=${attempt}" \
+            "last_success=${success}" \
+            "backup=${backup}" \
+            "hub_index_sha256=${index_hash}" > "$tmp" \
+            || ! chmod 0600 "$tmp" \
+            || ! mv -f -- "$tmp" "$CROWDSEC_RULES_UPDATE_STATE_FILE"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+
 _crowdsec_restore_rules() {
     local backup_dir="$1"
     if "$CROWDSEC_SYSTEMCTL" stop crowdsec \
@@ -831,7 +890,8 @@ _crowdsec_restore_rules() {
             && cp -a "${backup_dir}/data" "$CROWDSEC_DATA_DIR" \
             && "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
             && "$CROWDSEC_SYSTEMCTL" start crowdsec \
-            && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec; then
+            && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec \
+            && _crowdsec_run_cscli lapi status >/dev/null; then
         printf 'rolled-back\n' > "${backup_dir}/status"
         chmod 0600 "${backup_dir}/status"
         printf 'CrowdSec rule update failed and was rolled back. Backup: %s\n' \
@@ -846,24 +906,51 @@ _crowdsec_restore_rules() {
 }
 
 crowdsec_rules_update() (
-    local backup_dir='' mutation_started=0 committed=0 service_stopped=0
+    local backup_dir='' committed=0 index_path="${CROWDSEC_CONFIG_DIR}/hub/.index.json"
+    local index_hash='' last_success='' mutation_started=0 new_index='' old_index=''
+    local probe_started=0 role='' service_stopped=0 state_attempt='' state_result=failed
+    local state_started=0 lock_dir
 
     # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
     _crowdsec_rules_exit() {
         local exit_code=$?
         trap - EXIT
         trap '' INT TERM
+        if (( probe_started != 0 && committed == 0 )); then
+            cp -p -- "$old_index" "$index_path" || exit_code=$EX_TEMPFAIL
+        fi
         if (( mutation_started != 0 && committed == 0 )); then
-            _crowdsec_restore_rules "$backup_dir" || exit_code=$EX_TEMPFAIL
+            if _crowdsec_restore_rules "$backup_dir"; then
+                state_result=rolled-back
+            else
+                state_result=rollback-failed
+                exit_code=$EX_TEMPFAIL
+            fi
         elif (( service_stopped != 0 && committed == 0 )); then
             if "$CROWDSEC_SYSTEMCTL" start crowdsec \
-                    && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec; then
+                    && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec \
+                    && _crowdsec_run_cscli lapi status >/dev/null; then
                 printf 'failed\n' > "${backup_dir}/status"
             else
                 printf 'rollback-failed\n' > "${backup_dir}/status"
+                state_result=rollback-failed
                 exit_code=$EX_TEMPFAIL
             fi
             chmod 0600 "${backup_dir}/status"
+        fi
+        rm -f -- "$old_index" "$new_index"
+        if (( state_started != 0 )); then
+            [[ "$state_result" != running ]] || state_result=failed
+            if [[ -f "$index_path" && ! -L "$index_path" ]]; then
+                index_hash=$(sha256sum "$index_path" | awk '{print $1}') || index_hash=''
+            fi
+            if [[ "$state_result" = current || "$state_result" = updated ]]; then
+                last_success="$state_attempt"
+            fi
+            _crowdsec_rules_state_write "$state_result" "$state_attempt" "$last_success" \
+                "${backup_dir:--}" "$index_hash" "$role" || {
+                (( exit_code != 0 )) || exit_code=1
+            }
         fi
         exit "$exit_code"
     }
@@ -871,16 +958,64 @@ crowdsec_rules_update() (
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
+    command -v flock >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 || {
+        printf 'flock and sha256sum are required for CrowdSec rule updates.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    lock_dir=$(dirname "$CROWDSEC_RULES_UPDATE_LOCK_FILE") || return 1
+    [[ ! -e "$lock_dir" || -d "$lock_dir" && ! -L "$lock_dir" ]] \
+        || return "$EX_UNAVAILABLE"
+    install -d -m 0755 "$lock_dir" || return 1
+    exec 9> "$CROWDSEC_RULES_UPDATE_LOCK_FILE" || return 1
+    flock -n 9 || {
+        printf 'Another CrowdSec rule update is already running.\n' >&2
+        return "$EX_TEMPFAIL"
+    }
+
     [[ -x "$CSCLI_BIN" && -x "$CROWDSEC_BIN" \
         && -f "${CROWDSEC_CONFIG_DIR}/config.yaml" \
         && -d "${CROWDSEC_CONFIG_DIR}/hub" \
         && ! -L "$CROWDSEC_CONFIG_DIR" \
         && ! -L "${CROWDSEC_CONFIG_DIR}/hub" \
+        && -f "$index_path" \
+        && ! -L "$index_path" \
         && -d "$CROWDSEC_DATA_DIR" \
-        && ! -L "$CROWDSEC_DATA_DIR" ]] || return "$EX_UNAVAILABLE"
+        && ! -L "$CROWDSEC_DATA_DIR" \
+        && -f "$CROWDSEC_ROLE_FILE" \
+        && ! -L "$CROWDSEC_ROLE_FILE" ]] || return "$EX_UNAVAILABLE"
+    IFS= read -r role < "$CROWDSEC_ROLE_FILE"
+    crowdsec_validate_role "$role" >/dev/null 2>&1 || return "$EX_UNAVAILABLE"
     "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
         || return "$EX_UNAVAILABLE"
     "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_UNAVAILABLE"
+    _crowdsec_run_cscli lapi status >/dev/null || return "$EX_UNAVAILABLE"
+
+    state_attempt=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
+    last_success=$(_crowdsec_rules_state_value last_success 2>/dev/null || true)
+    state_started=1
+    state_result=running
+    _crowdsec_rules_state_write "$state_result" "$state_attempt" "$last_success" \
+        - "$(sha256sum "$index_path" | awk '{print $1}')" "$role" || return 1
+
+    old_index=$(mktemp "${lock_dir}/crowdsec-index-old.XXXXXX") || return 1
+    new_index=$(mktemp "${lock_dir}/crowdsec-index-new.XXXXXX") || return 1
+    chmod 0600 "$old_index" "$new_index" || return 1
+    cp -p -- "$index_path" "$old_index" || return 1
+    probe_started=1
+    CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
+        || return "$EX_TEMPFAIL"
+    if cmp -s "$old_index" "$index_path"; then
+        _crowdsec_validate_required_hub_content || return "$EX_UNAVAILABLE"
+        probe_started=0
+        committed=1
+        state_result=current
+        printf 'CrowdSec Hub content is already current; service was not stopped.\n'
+        return 0
+    fi
+    cp -p -- "$index_path" "$new_index" || return 1
+    cp -p -- "$old_index" "$index_path" || return 1
+    probe_started=0
+
     install -d -m 0700 "$CROWDSEC_BACKUP_ROOT" || return 1
     backup_dir=$(mktemp -d "${CROWDSEC_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-crowdsec-rules-XXXXXX") \
         || return 1
@@ -893,18 +1028,20 @@ crowdsec_rules_update() (
     cp -a "$CROWDSEC_DATA_DIR" "${backup_dir}/data" || return 1
     export CROWDSEC_RULES_OWNER_PID="$BASHPID"
     mutation_started=1
-    CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
-        || return "$EX_TEMPFAIL"
+    cp -p -- "$new_index" "$index_path" || return 1
     CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub upgrade \
         || return "$EX_TEMPFAIL"
+    _crowdsec_validate_required_hub_content || return "$EX_TEMPFAIL"
     "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
         || return "$EX_TEMPFAIL"
     "$CROWDSEC_SYSTEMCTL" start crowdsec || return "$EX_TEMPFAIL"
     "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_TEMPFAIL"
+    _crowdsec_run_cscli lapi status >/dev/null || return "$EX_TEMPFAIL"
     printf 'completed\n' > "${backup_dir}/status" || return 1
     chmod 0600 "${backup_dir}/status" || return 1
     committed=1
     service_stopped=0
+    state_result=updated
     printf 'CrowdSec rules updated.\nBackup: %s\n' "$backup_dir"
 )
 
@@ -1032,6 +1169,142 @@ crowdsec_repair() (
     service_stopped=0
     printf 'CrowdSec service and log parser repaired.\nBackup: %s\n' "$backup_dir"
 )
+
+_crowdsec_rules_schedule_preflight() {
+    local role
+    [[ -f "$CROWDSEC_ROLE_FILE" && ! -L "$CROWDSEC_ROLE_FILE" \
+        && -f "${cur_dir}/conf/crowdsec/lnmp-crowdsec-rules-update.service" \
+        && -f "${cur_dir}/conf/crowdsec/lnmp-crowdsec-rules-update.timer" ]] \
+        || return "$EX_UNAVAILABLE"
+    IFS= read -r role < "$CROWDSEC_ROLE_FILE"
+    crowdsec_validate_role "$role" >/dev/null 2>&1 || return "$EX_UNAVAILABLE"
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_UNAVAILABLE"
+}
+
+crowdsec_rules_schedule_enable() (
+    local committed=0 file had_service=0 had_timer=0 mutation_started=0
+    local previous_active=0 previous_enabled=0 work_dir=''
+
+    # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
+    _crowdsec_schedule_enable_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        if (( mutation_started != 0 && committed == 0 )); then
+            local rollback_failed=0
+            "$CROWDSEC_SYSTEMCTL" disable --now lnmp-crowdsec-rules-update.timer \
+                >/dev/null 2>&1 || true
+            if (( had_service != 0 )); then
+                cp -p -- "${work_dir}/service" "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" \
+                    || rollback_failed=1
+            else
+                rm -f -- "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" || rollback_failed=1
+            fi
+            if (( had_timer != 0 )); then
+                cp -p -- "${work_dir}/timer" "$CROWDSEC_RULES_UPDATE_TIMER_FILE" \
+                    || rollback_failed=1
+            else
+                rm -f -- "$CROWDSEC_RULES_UPDATE_TIMER_FILE" || rollback_failed=1
+            fi
+            "$CROWDSEC_SYSTEMCTL" daemon-reload || rollback_failed=1
+            if (( previous_enabled != 0 )); then
+                "$CROWDSEC_SYSTEMCTL" enable lnmp-crowdsec-rules-update.timer \
+                    >/dev/null || rollback_failed=1
+            fi
+            if (( previous_active != 0 )); then
+                "$CROWDSEC_SYSTEMCTL" start lnmp-crowdsec-rules-update.timer \
+                    || rollback_failed=1
+            fi
+            if (( rollback_failed != 0 )); then
+                printf 'CrowdSec rule schedule rollback failed.\n' >&2
+                exit_code=$EX_TEMPFAIL
+            fi
+        fi
+        [[ -z "$work_dir" ]] || rm -rf -- "$work_dir"
+        exit "$exit_code"
+    }
+    trap _crowdsec_schedule_enable_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+
+    _crowdsec_rules_schedule_preflight || return $?
+    for file in "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" "$CROWDSEC_RULES_UPDATE_TIMER_FILE"; do
+        [[ ! -e "$file" || -f "$file" && ! -L "$file" ]] || return "$EX_UNAVAILABLE"
+        if [[ -f "$file" ]] && ! grep -Fqx '# Managed by lnmp-stack.' "$file"; then
+            printf 'Refusing to replace an unmanaged systemd unit: %s\n' "$file" >&2
+            return "$EX_USAGE"
+        fi
+    done
+    work_dir=$(mktemp -d) || return 1
+    chmod 0700 "$work_dir" || return 1
+    if [[ -f "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" ]]; then
+        cp -p -- "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" "${work_dir}/service" || return 1
+        had_service=1
+    fi
+    if [[ -f "$CROWDSEC_RULES_UPDATE_TIMER_FILE" ]]; then
+        cp -p -- "$CROWDSEC_RULES_UPDATE_TIMER_FILE" "${work_dir}/timer" || return 1
+        had_timer=1
+    fi
+    "$CROWDSEC_SYSTEMCTL" is-enabled --quiet lnmp-crowdsec-rules-update.timer \
+        && previous_enabled=1
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet lnmp-crowdsec-rules-update.timer \
+        && previous_active=1
+
+    mutation_started=1
+    install -m 0644 "${cur_dir}/conf/crowdsec/lnmp-crowdsec-rules-update.service" \
+        "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" || return 1
+    install -m 0644 "${cur_dir}/conf/crowdsec/lnmp-crowdsec-rules-update.timer" \
+        "$CROWDSEC_RULES_UPDATE_TIMER_FILE" || return 1
+    "$CROWDSEC_SYSTEMCTL" daemon-reload || return "$EX_TEMPFAIL"
+    "$CROWDSEC_SYSTEMCTL" enable --now lnmp-crowdsec-rules-update.timer \
+        || return "$EX_TEMPFAIL"
+    "$CROWDSEC_SYSTEMCTL" is-enabled --quiet lnmp-crowdsec-rules-update.timer \
+        || return "$EX_TEMPFAIL"
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet lnmp-crowdsec-rules-update.timer \
+        || return "$EX_TEMPFAIL"
+    committed=1
+    printf 'Daily CrowdSec Hub updates enabled with a randomized delay of up to 6 hours.\n'
+)
+
+crowdsec_rules_schedule_disable() {
+    [[ -f "$CROWDSEC_RULES_UPDATE_TIMER_FILE" \
+        && ! -L "$CROWDSEC_RULES_UPDATE_TIMER_FILE" ]] || return "$EX_UNAVAILABLE"
+    "$CROWDSEC_SYSTEMCTL" disable --now lnmp-crowdsec-rules-update.timer \
+        || return "$EX_TEMPFAIL"
+    if "$CROWDSEC_SYSTEMCTL" is-enabled --quiet lnmp-crowdsec-rules-update.timer \
+            || "$CROWDSEC_SYSTEMCTL" is-active --quiet lnmp-crowdsec-rules-update.timer; then
+        return "$EX_TEMPFAIL"
+    fi
+    printf 'Automatic CrowdSec Hub updates disabled.\n'
+}
+
+crowdsec_rules_schedule_status() {
+    local field role=uninstalled state_value value
+    [[ -r "$CROWDSEC_ROLE_FILE" ]] && IFS= read -r role < "$CROWDSEC_ROLE_FILE"
+    printf 'Role: %s\n' "$role"
+    if [[ -f "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" \
+            && -f "$CROWDSEC_RULES_UPDATE_TIMER_FILE" \
+            && ! -L "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" \
+            && ! -L "$CROWDSEC_RULES_UPDATE_TIMER_FILE" ]]; then
+        printf 'Schedule units: installed\n'
+    else
+        printf 'Schedule units: not installed\n'
+    fi
+    value=$("$CROWDSEC_SYSTEMCTL" is-enabled lnmp-crowdsec-rules-update.timer 2>/dev/null \
+        || true)
+    printf 'Timer enabled: %s\n' "${value:-unavailable}"
+    value=$("$CROWDSEC_SYSTEMCTL" is-active lnmp-crowdsec-rules-update.timer 2>/dev/null \
+        || true)
+    printf 'Timer active: %s\n' "${value:-unavailable}"
+    value=$("$CROWDSEC_SYSTEMCTL" show lnmp-crowdsec-rules-update.timer \
+        --property=NextElapseUSecRealtime --value 2>/dev/null || true)
+    printf 'Next run: %s\n' "${value:-unavailable}"
+    for field in result last_attempt last_success backup hub_index_sha256; do
+        state_value=$(_crowdsec_rules_state_value "$field" 2>/dev/null || true)
+        printf '%s: %s\n' "$field" "${state_value:-unavailable}"
+    done
+}
 
 
 crowdsec_allow_add() {

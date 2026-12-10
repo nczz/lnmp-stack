@@ -28,6 +28,10 @@ export CROWDSEC_ENFORCEMENT_FILE="${LNMP_NGINX_CONF_DIR}/security/enforcement.d/
 export CROWDSEC_BACKUP_ROOT="${TEST_TMP}/backups"
 export CROWDSEC_SYSTEMCTL="${TEST_TMP}/bin/systemctl"
 export CROWDSEC_NGINX_BIN="${TEST_TMP}/bin/nginx"
+export CROWDSEC_RULES_UPDATE_SERVICE_FILE="${TEST_TMP}/systemd/lnmp-crowdsec-rules-update.service"
+export CROWDSEC_RULES_UPDATE_TIMER_FILE="${TEST_TMP}/systemd/lnmp-crowdsec-rules-update.timer"
+export CROWDSEC_RULES_UPDATE_STATE_FILE="${TEST_TMP}/state/crowdsec-rules-update.state"
+export CROWDSEC_RULES_UPDATE_LOCK_FILE="${TEST_TMP}/run/crowdsec-rules-update.lock"
 
 # shellcheck source=/dev/null
 source "${REPO_DIR}/versions.conf"
@@ -239,6 +243,7 @@ grep -Fq -- '-q --noproxy * --config -' "$FAKE_CURL_LOG" \
 mkdir -p "$(dirname "$CSCLI_BIN")" "${CROWDSEC_CONFIG_DIR}/hub" \
     "${CROWDSEC_CONFIG_DIR}/scenarios" "$CROWDSEC_DATA_DIR"
 printf '%s\n' original > "${CROWDSEC_CONFIG_DIR}/hub/marker"
+printf '%s\n' original > "${CROWDSEC_CONFIG_DIR}/hub/.index.json"
 printf '%s\n' original > "${CROWDSEC_CONFIG_DIR}/scenarios/marker"
 printf '%s\n' original > "${CROWDSEC_DATA_DIR}/marker"
 printf '%s\n' 'common: {}' > "${CROWDSEC_CONFIG_DIR}/config.yaml"
@@ -253,12 +258,37 @@ fi
 if [[ "$*" == *'parsers install crowdsecurity/syslog-logs'* ]]; then
     : > "$parser_state"
 fi
+if [[ "$*" == *'hub list --status installed --full -o raw'* ]]; then
+    printf '%s\n' \
+        'name,status,version,description,type' \
+        'crowdsecurity/syslog-logs,enabled,1.0,,parsers' \
+        'crowdsecurity/nginx,enabled,1.0,,collections' \
+        'crowdsecurity/appsec-virtual-patching,enabled,1.0,,collections' \
+        'crowdsecurity/appsec-generic-rules,enabled,1.0,,collections'
+    if [[ "${FAKE_HUB_CONTENT_MISSING:-0}" != 1 ]]; then
+        printf '%s\n' 'crowdsecurity/whitelist-good-actors,enabled,1.0,,collections'
+    fi
+    exit
+fi
 if [[ "$*" == *'hub update'* ]]; then
+    if [[ "${FAKE_HUB_UPDATE_FAIL:-0}" = 1 ]]; then
+        printf '%s\n' incomplete > "$CROWDSEC_CONFIG_DIR/hub/.index.json"
+        exit 1
+    fi
+    if [[ "${FAKE_HUB_INDEX_CHANGE:-1}" = 1 ]]; then
+        count=0
+        [[ ! -f "$FAKE_HUB_UPDATE_COUNT" ]] || count=$(cat "$FAKE_HUB_UPDATE_COUNT")
+        count=$((count + 1))
+        printf '%s\n' "$count" > "$FAKE_HUB_UPDATE_COUNT"
+        printf 'index-%s\n' "$count" > "$CROWDSEC_CONFIG_DIR/hub/.index.json"
+    fi
+fi
+if [[ "$*" == *'hub upgrade'* ]]; then
     printf '%s\n' changed > "$CROWDSEC_CONFIG_DIR/hub/marker"
     rm -f "$CROWDSEC_CONFIG_DIR/scenarios/marker"
     printf '%s\n' changed > "$CROWDSEC_DATA_DIR/marker"
+    if [[ "${FAKE_HUB_FAIL:-0}" = 1 ]]; then exit 1; fi
 fi
-if [[ "$*" == *'hub upgrade'* && "${FAKE_HUB_FAIL:-0}" = 1 ]]; then exit 1; fi
 if [[ "$*" == *'bouncers add'* ]]; then
     [[ -f "$FAKE_ENGINE_ACTIVE" ]] || exit 69
     printf '%s\n' 'abcdefghijklmnopqrstuvwxyz123456'
@@ -286,6 +316,34 @@ if [[ "$*" = 'start crowdsec' && "${FAKE_START_FAIL_ONCE:-0}" = 1 \
 fi
 if [[ "$*" = 'start crowdsec' ]]; then : > "$FAKE_CROWDSEC_ACTIVE"; fi
 if [[ "$*" = 'is-active --quiet crowdsec' ]]; then [[ -f "$FAKE_CROWDSEC_ACTIVE" ]]; exit; fi
+if [[ "$*" = 'enable --now lnmp-crowdsec-rules-update.timer' \
+        && "${FAKE_TIMER_ENABLE_FAIL:-0}" = 1 ]]; then exit 1; fi
+if [[ "$*" = 'enable --now lnmp-crowdsec-rules-update.timer' ]]; then
+    : > "$FAKE_TIMER_ENABLED"
+    : > "$FAKE_TIMER_ACTIVE"
+fi
+if [[ "$*" = 'enable lnmp-crowdsec-rules-update.timer' ]]; then : > "$FAKE_TIMER_ENABLED"; fi
+if [[ "$*" = 'start lnmp-crowdsec-rules-update.timer' ]]; then : > "$FAKE_TIMER_ACTIVE"; fi
+if [[ "$*" = 'disable --now lnmp-crowdsec-rules-update.timer' ]]; then
+    rm -f "$FAKE_TIMER_ENABLED" "$FAKE_TIMER_ACTIVE"
+fi
+if [[ "$*" = 'is-enabled --quiet lnmp-crowdsec-rules-update.timer' ]]; then
+    [[ -f "$FAKE_TIMER_ENABLED" ]]
+    exit
+fi
+if [[ "$*" = 'is-active --quiet lnmp-crowdsec-rules-update.timer' ]]; then
+    [[ -f "$FAKE_TIMER_ACTIVE" ]]
+    exit
+fi
+if [[ "$*" = 'is-enabled lnmp-crowdsec-rules-update.timer' ]]; then
+    [[ -f "$FAKE_TIMER_ENABLED" ]] && printf 'enabled\n' || { printf 'disabled\n'; exit 1; }
+fi
+if [[ "$*" = 'is-active lnmp-crowdsec-rules-update.timer' ]]; then
+    [[ -f "$FAKE_TIMER_ACTIVE" ]] && printf 'active\n' || { printf 'inactive\n'; exit 3; }
+fi
+if [[ "$*" = 'show lnmp-crowdsec-rules-update.timer --property=NextElapseUSecRealtime --value' ]]; then
+    printf 'Thu 2026-12-10 06:00:00 UTC\n'
+fi
 if [[ "$*" = 'reload nginx' && "${FAKE_NGINX_RELOAD_FAIL:-0}" = 1 ]]; then exit 1; fi
 exit 0
 EOF
@@ -298,9 +356,14 @@ export FAKE_CSCLI_LOG="${TEST_TMP}/cscli.log"
 export FAKE_SYSTEMCTL_LOG="${TEST_TMP}/systemctl.log"
 export FAKE_CROWDSEC_ACTIVE="${TEST_TMP}/crowdsec-active"
 export FAKE_START_FAILURE_USED="${TEST_TMP}/start-failure-used"
+export FAKE_HUB_UPDATE_COUNT="${TEST_TMP}/hub-update-count"
+export FAKE_TIMER_ENABLED="${TEST_TMP}/timer-enabled"
+export FAKE_TIMER_ACTIVE="${TEST_TMP}/timer-active"
 
 export FAKE_ENGINE_ACTIVE="${TEST_TMP}/engine-active"
 : > "$FAKE_CROWDSEC_ACTIVE"
+mkdir -p "$(dirname "$CROWDSEC_ROLE_FILE")"
+printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
 crowdsec_rules_update > "${TEST_TMP}/rules-success.out"
 SUCCESS_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/rules-success.out")
 assert_eq completed "$(cat "${SUCCESS_BACKUP}/status")" 'successful rules status'
@@ -308,6 +371,53 @@ assert_eq changed "$(cat "${CROWDSEC_CONFIG_DIR}/hub/marker")" 'successful rules
 assert_eq changed "$(cat "${CROWDSEC_DATA_DIR}/marker")" 'successful Hub data content'
 [[ ! -e "${CROWDSEC_CONFIG_DIR}/scenarios/marker" ]] \
     || fail 'successful Hub upgrade retained removed scenario'
+stop_count=$(grep -Fxc 'stop crowdsec' "$FAKE_SYSTEMCTL_LOG")
+backup_count=$(find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d \
+    -name '*-crowdsec-rules-*' | wc -l | tr -d ' ')
+FAKE_HUB_INDEX_CHANGE=0 crowdsec_rules_update > "${TEST_TMP}/rules-current.out"
+assert_eq "$stop_count" "$(grep -Fxc 'stop crowdsec' "$FAKE_SYSTEMCTL_LOG")" \
+    'current Hub update service stop count'
+assert_eq "$backup_count" "$(find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d \
+    -name '*-crowdsec-rules-*' | wc -l | tr -d ' ')" 'current Hub update backup count'
+assert_eq current "$(_crowdsec_rules_state_value result)" 'current Hub state result'
+grep -Fq 'service was not stopped' "${TEST_TMP}/rules-current.out" \
+    || fail 'current Hub update did not report no-service-stop behavior'
+set +e
+FAKE_HUB_CONTENT_MISSING=1 FAKE_HUB_INDEX_CHANGE=0 crowdsec_rules_update \
+    > "${TEST_TMP}/rules-content-fail.out" 2> "${TEST_TMP}/rules-content-fail.err"
+rc=$?
+set -e
+assert_eq 69 "$rc" 'missing required Hub content code'
+assert_eq "$stop_count" "$(grep -Fxc 'stop crowdsec' "$FAKE_SYSTEMCTL_LOG")" \
+    'missing required Hub content service stop count'
+assert_eq failed "$(_crowdsec_rules_state_value result)" \
+    'missing required Hub content state result'
+index_before=$(cat "${CROWDSEC_CONFIG_DIR}/hub/.index.json")
+set +e
+FAKE_HUB_UPDATE_FAIL=1 crowdsec_rules_update \
+    > "${TEST_TMP}/rules-index-fail.out" 2> "${TEST_TMP}/rules-index-fail.err"
+rc=$?
+set -e
+assert_eq 75 "$rc" 'failed Hub index probe code'
+assert_eq "$index_before" "$(cat "${CROWDSEC_CONFIG_DIR}/hub/.index.json")" \
+    'failed Hub index probe restoration'
+assert_eq "$stop_count" "$(grep -Fxc 'stop crowdsec' "$FAKE_SYSTEMCTL_LOG")" \
+    'failed Hub index probe service stop count'
+assert_eq failed "$(_crowdsec_rules_state_value result)" 'failed Hub index state result'
+assert_eq 600 "$(file_mode "$CROWDSEC_RULES_UPDATE_STATE_FILE")" \
+    'CrowdSec rule update state mode'
+
+exec 8> "$CROWDSEC_RULES_UPDATE_LOCK_FILE"
+flock -n 8
+set +e
+crowdsec_rules_update > "${TEST_TMP}/rules-lock.out" 2> "${TEST_TMP}/rules-lock.err"
+rc=$?
+set -e
+flock -u 8
+exec 8>&-
+assert_eq 75 "$rc" 'concurrent rules update code'
+grep -Fq 'already running' "${TEST_TMP}/rules-lock.err" \
+    || fail 'concurrent rules update did not report lock contention'
 
 printf '%s\n' stable > "${CROWDSEC_CONFIG_DIR}/hub/marker"
 printf '%s\n' stable > "${CROWDSEC_CONFIG_DIR}/scenarios/marker"
@@ -330,8 +440,18 @@ ROLLBACK_STATUS=$(find "$CROWDSEC_BACKUP_ROOT" -type f -name status -exec grep -
 printf '%s\n' stable > "${CROWDSEC_CONFIG_DIR}/hub/marker"
 _crowdsec_run_cscli() {
     case "$*" in
-        'hub update') printf '%s\n' changed > "${CROWDSEC_CONFIG_DIR}/hub/marker" ;;
+        'hub update') printf '%s\n' signal-index > "${CROWDSEC_CONFIG_DIR}/hub/.index.json" ;;
         'hub upgrade') kill -TERM "$BASHPID" ;;
+        'hub list --status installed --full -o raw')
+            printf '%s\n' \
+                'name,status,version,description,type' \
+                'crowdsecurity/syslog-logs,enabled,1.0,,parsers' \
+                'crowdsecurity/nginx,enabled,1.0,,collections' \
+                'crowdsecurity/appsec-virtual-patching,enabled,1.0,,collections' \
+                'crowdsecurity/appsec-generic-rules,enabled,1.0,,collections' \
+                'crowdsecurity/whitelist-good-actors,enabled,1.0,,collections'
+            ;;
+        'lapi status') return 0 ;;
     esac
 }
 set +e
@@ -409,6 +529,55 @@ rc=$?
 set -e
 assert_eq 64 "$rc" 'node allowlist rejection code'
 printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
+for role in standalone controller node; do
+    printf '%s\n' "$role" > "$CROWDSEC_ROLE_FILE"
+    _crowdsec_rules_schedule_preflight \
+        || fail "CrowdSec rule schedule rejected supported role: ${role}"
+done
+printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
+set +e
+FAKE_TIMER_ENABLE_FAIL=1 crowdsec_rules_schedule_enable \
+    > "${TEST_TMP}/schedule-enable-fail.out" 2> "${TEST_TMP}/schedule-enable-fail.err"
+rc=$?
+set -e
+assert_eq 75 "$rc" 'failed schedule enable code'
+[[ ! -e "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" \
+    && ! -e "$CROWDSEC_RULES_UPDATE_TIMER_FILE" ]] \
+    || fail 'failed schedule enable retained new units'
+printf '%s\n' unmanaged > "$CROWDSEC_RULES_UPDATE_SERVICE_FILE"
+set +e
+crowdsec_rules_schedule_enable \
+    > "${TEST_TMP}/schedule-unmanaged.out" 2> "${TEST_TMP}/schedule-unmanaged.err"
+rc=$?
+set -e
+assert_eq 64 "$rc" 'unmanaged schedule unit rejection code'
+assert_line unmanaged "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" \
+    'unmanaged schedule unit preservation'
+rm -f "$CROWDSEC_RULES_UPDATE_SERVICE_FILE"
+expected_state=$(_crowdsec_rules_state_value result)
+crowdsec_rules_schedule_enable > "${TEST_TMP}/schedule-enable.out"
+assert_line 'OnCalendar=daily' "$CROWDSEC_RULES_UPDATE_TIMER_FILE" 'daily schedule'
+assert_line 'RandomizedDelaySec=6h' "$CROWDSEC_RULES_UPDATE_TIMER_FILE" \
+    'schedule random delay'
+assert_line 'FixedRandomDelay=true' "$CROWDSEC_RULES_UPDATE_TIMER_FILE" \
+    'stable host-specific schedule delay'
+assert_line 'Persistent=true' "$CROWDSEC_RULES_UPDATE_TIMER_FILE" \
+    'persistent schedule'
+assert_line 'ExecStart=/usr/bin/lnmp --yes crowdsec rules update' \
+    "$CROWDSEC_RULES_UPDATE_SERVICE_FILE" 'schedule command'
+[[ -f "$FAKE_TIMER_ENABLED" && -f "$FAKE_TIMER_ACTIVE" ]] \
+    || fail 'CrowdSec rule timer was not enabled and started'
+crowdsec_rules_schedule_status > "${TEST_TMP}/schedule-status.out"
+assert_line 'Timer enabled: enabled' "${TEST_TMP}/schedule-status.out" \
+    'enabled schedule status'
+assert_line "result: ${expected_state}" "${TEST_TMP}/schedule-status.out" \
+    'schedule update state preservation'
+crowdsec_rules_schedule_disable > "${TEST_TMP}/schedule-disable.out"
+[[ ! -e "$FAKE_TIMER_ENABLED" && ! -e "$FAKE_TIMER_ACTIVE" ]] \
+    || fail 'CrowdSec rule timer was not disabled'
+crowdsec_rules_schedule_status > "${TEST_TMP}/schedule-disabled-status.out"
+assert_line 'Timer enabled: disabled' "${TEST_TMP}/schedule-disabled-status.out" \
+    'disabled schedule status'
 
 # Fresh-install rollback must stop CrowdSec before deleting files and report
 # failed Nginx restoration rather than claiming cleanup succeeded.
