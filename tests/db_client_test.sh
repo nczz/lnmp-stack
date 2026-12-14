@@ -55,4 +55,28 @@ for client in mysql mysqldump mysqladmin mysqlcheck mysqlimport; do
     assert_link "${LINK_DIR}/${client}" "${MYSQL_PREFIX}/bin/${client}"
 done
 
+# Post-install verification must not depend on HOME to discover root credentials.
+source "${REPO_DIR}/lib/verify.sh"
+VERIFY_BIN="${TEST_TMP}/verify-bin"
+VERIFY_MYSQL_ARGS="${TEST_TMP}/verify-mysql.args"
+mkdir -p "$VERIFY_BIN"
+cat > "${VERIFY_BIN}/systemctl" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" = 'is-active --quiet mariadb' ]]
+EOF
+cat > "${VERIFY_BIN}/ss" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' 'LISTEN 0 80 127.0.0.1:3306 0.0.0.0:*'
+EOF
+cat > "${VERIFY_BIN}/mysql" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$VERIFY_MYSQL_ARGS"
+[[ "${1:-}" = '--defaults-extra-file=/root/.my.cnf' ]]
+EOF
+chmod +x "${VERIFY_BIN}/systemctl" "${VERIFY_BIN}/ss" "${VERIFY_BIN}/mysql"
+DB_Type=mariadb
+export VERIFY_MYSQL_ARGS
+HOME='' PATH="${VERIFY_BIN}:/usr/bin:/bin" verify_all db >/dev/null
+[[ $(cat "$VERIFY_MYSQL_ARGS") = '--defaults-extra-file=/root/.my.cnf -e SELECT 1;' ]] \
+    || fail 'post-install verification did not use the protected root defaults file'
 printf 'db_client_test: PASS\n'

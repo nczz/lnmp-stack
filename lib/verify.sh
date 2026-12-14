@@ -72,7 +72,7 @@ verify_all() {
 
     # MySQL connection
     if [[ "$target" = 'lnmp' || "$target" = 'db' ]]; then
-        if mysql -u root -e "SELECT 1;" &>/dev/null; then
+        if mysql --defaults-extra-file=/root/.my.cnf -e "SELECT 1;" &>/dev/null; then
             log_ok "MySQL connection: OK"
         else
             log_err "MySQL connection: FAILED"; ((fail++))
