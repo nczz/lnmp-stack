@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.44 — 2026-12-15
+
+### Noninteractive Database Verification
+
+- Authenticate post-install database checks with the protected root defaults
+  file instead of relying on `HOME`-based client discovery.
+- Cover service and automation environments where `HOME` is unset, preventing
+  a healthy MariaDB installation from failing final verification.
+
 ## v1.7.43 — 2026-12-14
 
 ### PHP Request Case Hardening
