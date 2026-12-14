@@ -285,6 +285,12 @@ assert_eq 2 \
 assert_eq 2 \
     "$(grep -Fc 'include php_fastcgi.conf;' "${VHOST_TEST_DIR}/conf/vhost.example.com.conf")" \
     'HTTP and HTTPS shared PHP FastCGI policy'
+assert_eq 2 \
+    "$(grep -Fc 'location ~* \.php(?:/|$)' "${VHOST_TEST_DIR}/conf/vhost.example.com.conf")" \
+    'HTTP and HTTPS case-aware PHP locations'
+assert_eq 2 \
+    "$(grep -Fc 'if ($uri !~ \.php$) { return 404; }' "${VHOST_TEST_DIR}/conf/vhost.example.com.conf")" \
+    'HTTP and HTTPS canonical lowercase PHP guards'
 if grep -Fq 'fastcgi_pass unix:/tmp/php-cgi.sock;' \
         "${VHOST_TEST_DIR}/conf/vhost.example.com.conf"; then
     fail 'generated vhosts must not duplicate the shared PHP FastCGI policy'

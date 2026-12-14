@@ -36,12 +36,18 @@ location ~ [^/]\.php(/|$)
 }
 EOF
 
-printf '%s' "location ~ \.php$ {
-    try_files \$uri =404;
+printf '%s' 'location ~* \.php(?:/|$) {
+    if ($uri !~ \.php$) { return 404; }
+    try_files $uri =404;
     fastcgi_pass unix:/tmp/php-cgi.sock;
-}" > "${CONF_DIR}/enable-php-current.conf"
+}' > "${CONF_DIR}/enable-php-current.conf"
 cp "${CONF_DIR}/enable-php-current.conf" "${TEST_TMP}/current.before"
-cp "${CONF_DIR}/enable-php-pathinfo.conf" "${TEST_TMP}/pathinfo.before"
+
+cat > "${CONF_DIR}/enable-php-unsafe-case.conf" <<'EOF'
+location ~* \.php$ {
+    include php_fastcgi.conf;
+}
+EOF
 
 cat > "${CONF_DIR}/vhost/site.conf" <<'EOF'
 server {
@@ -93,8 +99,12 @@ export LNMP_BACKUP_ROOT="$BACKUP_ROOT"
 _repair_php_script_guards > "${TEST_TMP}/first.out"
 assert_count 2 "try_files \$uri =404;" "${CONF_DIR}/vhost/site.conf" 'unguarded FastCGI locations'
 assert_count 1 "try_files \$fastcgi_script_name =404;" "${CONF_DIR}/vhost/site.conf" 'existing custom guard'
-cmp -s "${TEST_TMP}/pathinfo.before" "${CONF_DIR}/enable-php-pathinfo.conf" \
-    || fail 'pathinfo-protected include was modified'
+assert_count 1 'location ~* \.php(?:/|$)' "${CONF_DIR}/vhost/site.conf" 'generic PHP case-aware location'
+assert_count 1 'if ($uri !~ \.php$) { return 404; }' "${CONF_DIR}/vhost/site.conf" 'generic PHP canonical-case guard'
+assert_count 1 'location ~* [^/]\.php(/|$)' "${CONF_DIR}/enable-php-pathinfo.conf" 'path-info case-aware location'
+assert_count 1 'if ($uri !~ [^/]\.php(/|$)) { return 404; }' "${CONF_DIR}/enable-php-pathinfo.conf" 'path-info canonical-case guard'
+assert_count 1 'location ~* \.php(?:/|$)' "${CONF_DIR}/enable-php-unsafe-case.conf" 'unsafe case-insensitive handler'
+assert_count 1 'if ($uri !~ \.php$) { return 404; }' "${CONF_DIR}/enable-php-unsafe-case.conf" 'unsafe handler case guard'
 cmp -s "${TEST_TMP}/current.before" "${CONF_DIR}/enable-php-current.conf" \
     || fail 'current config without a final newline was modified'
 assert_count 1 'reload nginx' "$FAKE_SYSTEMCTL_LOG" 'successful Nginx reload'

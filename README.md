@@ -147,20 +147,28 @@ operator configuration.
 | `Vhost_Default_Security_Mode` | `managed` | Policy assigned to new vhosts: `managed`, `api`, `webhook`, `observe`, or `unmanaged` |
 
 Generated HTTP and HTTPS virtual hosts share one FastCGI policy. Nginx verifies
-that the requested PHP script exists before forwarding it to PHP-FPM, while the
-default HTTP server returns status 444 for unknown Host values. Managed domain
-vhosts and their explicit ACME HTTP-01 locations remain reachable.
+that a canonical lowercase `.php` script exists before forwarding it to
+PHP-FPM. Case variants such as `.PHP` and `.pHp`, plus unsupported PHP
+path-info on generated vhosts, return 404 before static serving or application
+routing. This prevents source disclosure and avoids unnecessary PHP or
+WordPress work. The default HTTP server returns status 444 for unknown Host
+values, while managed domain vhosts and their explicit ACME HTTP-01 locations
+remain reachable.
 
-Existing installations can add the same script-existence check without
-replacing operator-owned vhosts:
+Existing installations can reconcile the same policy without replacing
+operator-owned vhosts:
 
 ```bash
 lnmp --yes security php-script-guard
 ```
 
-The repair changes only PHP FastCGI location blocks that have no direct or
-inherited guard. It backs up each changed file, validates the complete Nginx
-configuration, reloads only on success, and restores the originals on failure.
+The repair adds a missing script-existence check to unguarded FastCGI
+locations. For recognized generic PHP handlers, it also makes case variants
+enter a rejecting location and permits execution only for canonical lowercase
+`.php`. Custom exact and application-specific regex locations retain their
+matching policy. The transaction backs up each changed file, validates the
+complete Nginx configuration, reloads only on success, and restores the
+originals on failure.
 
 WordPress vhosts created with `--rewrite wordpress` return 404 for the standard
 `/wp-content/plugins` directory entry points and case-insensitive plugin-root
@@ -541,10 +549,11 @@ it with direct-origin traffic; an optional edge proxy can consume the same
 policy later. Sites on one host share high-confidence decisions by default,
 while this single mode field preserves application-specific handling.
 
-Generated PHP locations include the shared `php_fastcgi.conf` policy, which
-returns 404 for nonexistent scripts before a request reaches PHP-FPM.
-For existing vhosts, `lnmp --yes security php-script-guard` applies the same
-guard transactionally without replacing unrelated directives.
+Generated PHP locations include the shared `php_fastcgi.conf` existence policy
+and reject noncanonical PHP case variants before static serving, application
+routing, or PHP-FPM. For existing vhosts,
+`lnmp --yes security php-script-guard` applies the same guards transactionally
+without replacing unrelated directives.
 
 WordPress plugin directory entry points and plugin-root `readme.txt` files
 return 404 when `--rewrite wordpress` is selected. GET, HEAD, and POST receive

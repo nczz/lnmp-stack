@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.43 — 2026-12-14
+
+### PHP Request Case Hardening
+
+- Route PHP suffix case variants and unsupported generated-vhost path-info into
+  a deterministic 404 while continuing to execute only canonical lowercase
+  `.php`, preventing source disclosure and unnecessary WordPress/PHP work.
+- Extend `lnmp --yes security php-script-guard` to reconcile recognized legacy,
+  current, and unsafe case-insensitive generic handlers transactionally while
+  preserving custom exact and application-specific regex locations.
+- Cover fresh HTTP/HTTPS generation, idempotent existing-host repair, malformed
+  input, validation rollback, final-newline preservation, and real Nginx
+  behavior for existing uppercase files and missing mixed-case probes.
+
 ## v1.7.42 — 2026-12-10
 
 ### Scheduled CrowdSec Hub Updates

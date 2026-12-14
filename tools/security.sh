@@ -22,8 +22,8 @@ Usage:
   lnmp security {php-script-guard|wordpress-hardening|unknown-host|service-logs|php-exception-privacy|vhost-modes}
 
 Commands:
-  php-script-guard  Add a 404 existence guard only to unguarded PHP FastCGI
-                    location blocks, then test and reload Nginx transactionally.
+  php-script-guard  Add missing-script guards to unguarded FastCGI locations
+                    and PHP-case guards to recognized generic handlers.
   wordpress-hardening
                     Return 404 for WordPress plugin directory entry points and
                     plugin-root readme.txt files without blocking public assets.

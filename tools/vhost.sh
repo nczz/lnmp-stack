@@ -366,7 +366,8 @@ server {
 
     include rewrite/${rewrite}.conf;
 
-    location ~ \.php\$ {
+    location ~* \.php(?:/|\$) {
+        if (\$uri !~ \.php\$) { return 404; }
         include php_fastcgi.conf;
         fastcgi_param PHP_ADMIN_VALUE "open_basedir=${webroot}:/tmp/:/proc/";
     }

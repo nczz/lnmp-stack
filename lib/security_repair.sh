@@ -13,9 +13,32 @@ _rewrite_php_script_guards_file() {
             return opens - closes
         }
 
-        function inspect_line(line, clean) {
+        function normalize(line, clean) {
             clean = line
+            sub(/[[:space:]]*#.*/, "", clean)
             sub(/^[[:space:]]*/, "", clean)
+            sub(/[[:space:]]*$/, "", clean)
+            gsub(/[[:space:]]+/, " ", clean)
+            return clean
+        }
+
+        function classify_php_location(line, clean) {
+            clean = normalize(line)
+            sub(/[[:space:]]*\{[[:space:]]*$/, "", clean)
+            if (clean == "location ~ \\.php$" ||
+                    clean == "location ~* \\.php$" ||
+                    clean == "location ~* \\.php(?:/|$)") {
+                return "script"
+            }
+            if (clean == "location ~ [^/]\\.php(/|$)" ||
+                    clean == "location ~* [^/]\\.php(/|$)") {
+                return "pathinfo"
+            }
+            return ""
+        }
+
+        function inspect_line(line, clean) {
+            clean = normalize(line)
             if (clean ~ /^#/) {
                 return
             }
@@ -28,21 +51,55 @@ _rewrite_php_script_guards_file() {
             if (clean ~ /^include[[:space:]].*(pathinfo|php_fastcgi)\.conf[[:space:]]*;/) {
                 has_guard_include = 1
             }
+            if (clean == "if ($uri !~ \\.php$) { return 404; }" ||
+                    clean == "if ($uri !~ [^/]\\.php(/|$)) { return 404; }") {
+                has_case_guard = 1
+            }
         }
 
-        function flush_location(    i, clean, indent, inserted) {
+        function flush_location(    i, clean, indent, inserted, case_target,
+                case_guard, case_inserted, line, brace_at, suffix) {
             inserted = 0
+            case_inserted = 0
+            case_target = ""
+            case_guard = ""
+            if ((has_fastcgi || has_guard_include) && php_location_kind == "script") {
+                case_target = "location ~* \\.php(?:/|$)"
+                case_guard = "if ($uri !~ \\.php$) { return 404; }"
+            } else if ((has_fastcgi || has_guard_include) &&
+                    php_location_kind == "pathinfo") {
+                case_target = "location ~* [^/]\\.php(/|$)"
+                case_guard = "if ($uri !~ [^/]\\.php(/|$)) { return 404; }"
+            }
+
+            match(location_lines[1], /^[[:space:]]*/)
+            indent = substr(location_lines[1], RSTART, RLENGTH)
             for (i = 1; i <= buffered; i++) {
-                clean = location_lines[i]
-                sub(/^[[:space:]]*/, "", clean)
+                line = location_lines[i]
+                clean = normalize(line)
                 if (has_fastcgi && !has_guard && !has_guard_include &&
                         !inserted && clean ~ /^fastcgi_pass[[:space:]]/) {
-                    match(location_lines[i], /^[[:space:]]*/)
-                    indent = substr(location_lines[i], RSTART, RLENGTH)
-                    print indent "try_files $uri =404;"
+                    match(line, /^[[:space:]]*/)
+                    print substr(line, RSTART, RLENGTH) "try_files $uri =404;"
                     inserted = 1
                 }
-                print location_lines[i]
+                if (i == 1 && case_target != "") {
+                    brace_at = index(line, "{")
+                    suffix = ""
+                    if (brace_at > 0) {
+                        suffix = substr(line, brace_at)
+                    }
+                    line = indent case_target
+                    if (suffix != "") {
+                        line = line " " suffix
+                    }
+                }
+                print line
+                if (case_target != "" && !has_case_guard && !case_inserted &&
+                        index(line, "{") > 0) {
+                    print indent "    " case_guard
+                    case_inserted = 1
+                }
                 delete location_lines[i]
             }
             buffered = 0
@@ -52,6 +109,8 @@ _rewrite_php_script_guards_file() {
             has_fastcgi = 0
             has_guard = 0
             has_guard_include = 0
+            has_case_guard = 0
+            php_location_kind = ""
         }
 
         /^[[:space:]]*location[[:space:]]/ && !in_location {
@@ -59,6 +118,7 @@ _rewrite_php_script_guards_file() {
                 exit 3
             }
             in_location = 1
+            php_location_kind = classify_php_location($0)
         }
 
         in_location {

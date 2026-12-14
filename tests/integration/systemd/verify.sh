@@ -130,6 +130,77 @@ for spec in \
     wait_http_code 200 127.0.0.1 "$host"
 done
 
+# Fresh vhosts must reject PHP case variants and path-info before static files,
+# WordPress routing, or PHP-FPM can expose or process them.
+printf '%s\n' 'must-not-be-served' \
+    > /home/wwwroot/managed.e2e.test/EXPOSED.PHP
+chown www:www /home/wwwroot/managed.e2e.test/EXPOSED.PHP
+wait_http_code 404 127.0.0.1 managed.e2e.test /EXPOSED.PHP
+wait_http_code 404 127.0.0.1 managed.e2e.test /missing.pHp
+wait_http_code 404 127.0.0.1 managed.e2e.test /missing.php/path-info
+
+# Reconcile generic and path-info handlers on legacy operator vhosts using the
+# real Nginx parser and reload path, then prove the transaction is idempotent.
+for host in legacy-php.e2e.test legacy-pathinfo.e2e.test; do
+    install -d -o www -g www "/home/wwwroot/$host"
+    printf '%s\n' 'legacy-source-must-not-be-served' \
+        > "/home/wwwroot/$host/EXPOSED.PHP"
+    chown -R www:www "/home/wwwroot/$host"
+done
+cat > /usr/local/nginx/conf/enable-php-e2e-pathinfo.conf <<'EOF'
+location ~ [^/]\.php(/|$)
+{
+    fastcgi_split_path_info ^(.+?\.php)(/.*)$;
+    try_files $fastcgi_script_name =404;
+    fastcgi_pass unix:/tmp/php-cgi.sock;
+    include fastcgi.conf;
+}
+EOF
+cat > /usr/local/nginx/conf/vhost/legacy-php.e2e.test.conf <<'EOF'
+server {
+    listen 80;
+    server_name legacy-php.e2e.test;
+    root /home/wwwroot/legacy-php.e2e.test;
+
+    location ~ \.php$ {
+        fastcgi_pass unix:/tmp/php-cgi.sock;
+        include fastcgi.conf;
+    }
+}
+server {
+    listen 80;
+    server_name legacy-pathinfo.e2e.test;
+    root /home/wwwroot/legacy-pathinfo.e2e.test;
+
+    include enable-php-e2e-pathinfo.conf;
+}
+EOF
+"$NGINX" -t
+systemctl reload nginx
+lnmp --yes security php-script-guard > /tmp/lnmp-e2e-php-guard.out
+php_guard_backup=$(awk '/^Backup: / {print $2}' /tmp/lnmp-e2e-php-guard.out)
+[[ -n "$php_guard_backup" ]] || fail 'PHP guard repair backup was not reported'
+grep -Fqx completed "${php_guard_backup}/status" \
+    || fail 'PHP guard repair backup status is not completed'
+assert_contains /usr/local/nginx/conf/vhost/legacy-php.e2e.test.conf \
+    'location ~* \.php(?:/|$)' 'legacy PHP location was not made case-aware'
+assert_contains /usr/local/nginx/conf/vhost/legacy-php.e2e.test.conf \
+    'if ($uri !~ \.php$) { return 404; }' 'legacy PHP canonical-case guard is missing'
+assert_contains /usr/local/nginx/conf/enable-php-e2e-pathinfo.conf \
+    'location ~* [^/]\.php(/|$)' 'legacy path-info location was not made case-aware'
+assert_contains /usr/local/nginx/conf/enable-php-e2e-pathinfo.conf \
+    'if ($uri !~ [^/]\.php(/|$)) { return 404; }' \
+    'legacy path-info canonical-case guard is missing'
+lnmp --yes security php-script-guard \
+    | grep -Fq 'already current' \
+    || fail 'PHP guard repair is not idempotent'
+wait_http_code 404 127.0.0.1 legacy-php.e2e.test /EXPOSED.PHP
+wait_http_code 404 127.0.0.1 legacy-php.e2e.test /missing.pHp
+wait_http_code 404 127.0.0.1 legacy-php.e2e.test /missing.php
+wait_http_code 404 127.0.0.1 legacy-pathinfo.e2e.test /EXPOSED.PHP
+wait_http_code 404 127.0.0.1 legacy-pathinfo.e2e.test /missing.pHp/path-info
+wait_http_code 404 127.0.0.1 legacy-pathinfo.e2e.test /missing.php/path-info
+
 lnmp --yes vhost security managed.e2e.test --mode api
 assert_contains /usr/local/nginx/conf/security/vhost_modes.d/managed.e2e.test.conf \
     'managed.e2e.test api;' 'vhost mode transition was not persisted'
