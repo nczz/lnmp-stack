@@ -305,6 +305,12 @@ operator-managed log policies are not rewritten by component upgrades.
 | `Firewall` | `iptables` | `ufw`, `iptables`, or `n` (disabled). Firewall modes open IPv4/IPv6 SSH, HTTP, and HTTPS. |
 | `Acme_Email` | (empty) | Email for Let's Encrypt/acme.sh registration. Optional (used only for expiry notices). Enables unattended SSL issuance. Can also be set via `ACME_EMAIL` env. |
 
+For durable reconciliation on an existing host, set `Fail2ban_MDT_Log` in
+`lnmp.conf.local`. `lnmp --yes security fail2ban --mdt-log <path>` is a
+one-invocation override; it does not rewrite operator configuration. A later
+reconciliation with an empty desired path removes only the managed MDT jail and
+filter while preserving operator-owned Fail2ban files.
+
 ## Auto-Tuning
 
 Configs are automatically optimized based on server specs:

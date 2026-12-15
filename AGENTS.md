@@ -295,7 +295,12 @@ lnmp --yes security fail2ban
 # Or select a thresholded WordPress signal log without embedding a site path in
 # the project:
 lnmp --yes security fail2ban --mdt-log /absolute/path/to/.mxp-fail2ban.log
+
 ```
+`--mdt-log` overrides the desired path for that invocation only. Persist
+`Fail2ban_MDT_Log` in `lnmp.conf.local` when subsequent bare reconciliations
+must retain the MDT jail. An empty desired path removes only the managed MDT
+jail and filter.
 
 The command owns only `jail.d/lnmp*.local` and the matching
 `filter.d/mxp-wordpress-direct-file.conf`; it preserves `jail.local` and

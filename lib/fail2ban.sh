@@ -16,6 +16,13 @@ _fail2ban_restore() {
     return "$failed"
 }
 
+_fail2ban_restore_and_mark_rollback() {
+    local backup_dir="$1"
+    shift
+    _fail2ban_restore "$backup_dir" "$@" || true
+    printf 'rolled-back\n' > "${backup_dir}/status"
+}
+
 _fail2ban_render_base_jail() {
     cat <<'EOF'
 [DEFAULT]
@@ -96,8 +103,12 @@ fail2ban_reconcile() {
 
     if (( changed == 0 )); then
         rm -rf -- "$temp_dir"
+        "$client" -t \
+            || die_code "$EX_UNAVAILABLE" 'Fail2ban configuration validation failed.'
         "$systemctl_bin" enable --now fail2ban >/dev/null \
             || die_code "$EX_UNAVAILABLE" 'Fail2ban could not be enabled and started.'
+        "$systemctl_bin" is-active --quiet fail2ban \
+            || die_code "$EX_UNAVAILABLE" 'Fail2ban did not reach the active state.'
         printf 'Fail2ban configuration is already current.\n'
         return 0
     fi
@@ -124,18 +135,20 @@ fail2ban_reconcile() {
     }
     if ! install -m 0644 "${temp_dir}/base" "$base_jail"; then
         rm -rf -- "$temp_dir"
-        _fail2ban_restore "$backup_dir" "${targets[@]}" || true
+        _fail2ban_restore_and_mark_rollback "$backup_dir" "${targets[@]}"
         return 1
     fi
     if [[ -n "$mdt_log_path" ]]; then
         if ! install -m 0644 "${temp_dir}/mdt" "$mdt_jail" \
             || ! install -m 0644 "${temp_dir}/filter" "$filter_dest"; then
             rm -rf -- "$temp_dir"
-            _fail2ban_restore "$backup_dir" "${targets[@]}" || true
+            _fail2ban_restore_and_mark_rollback "$backup_dir" "${targets[@]}"
             return 1
         fi
-    else
-        rm -f -- "$mdt_jail" "$filter_dest"
+    elif ! rm -f -- "$mdt_jail" "$filter_dest"; then
+        rm -rf -- "$temp_dir"
+        _fail2ban_restore_and_mark_rollback "$backup_dir" "${targets[@]}"
+        return 1
     fi
     rm -rf -- "$temp_dir"
 
@@ -145,9 +158,8 @@ fail2ban_reconcile() {
         || ! "$systemctl_bin" restart fail2ban >>"$validation_log" 2>&1 \
         || ! "$systemctl_bin" is-active --quiet fail2ban >>"$validation_log" 2>&1; then
         chmod 0600 "$validation_log"
-        _fail2ban_restore "$backup_dir" "${targets[@]}" || true
+        _fail2ban_restore_and_mark_rollback "$backup_dir" "${targets[@]}"
         "$client" -t >>"$validation_log" 2>&1 && "$systemctl_bin" restart fail2ban >>"$validation_log" 2>&1 || true
-        printf 'rolled-back\n' > "${backup_dir}/status"
         printf 'Fail2ban reconciliation failed and was rolled back. Backup: %s\n' "$backup_dir" >&2
         return 1
     fi

@@ -14,10 +14,12 @@ export FAIL2BAN_CLIENT_BIN="${TEST_TMP}/bin/fail2ban-client"
 export FAIL2BAN_SYSTEMCTL="${TEST_TMP}/bin/systemctl"
 export FAIL2BAN_FILTER_SOURCE="${REPO_DIR}/conf/fail2ban/filter.d/mxp-wordpress-direct-file.conf"
 export FAKE_SYSTEMCTL_LOG="${TEST_TMP}/systemctl.log"
+export FAKE_FAIL2BAN_CLIENT_LOG="${TEST_TMP}/fail2ban-client.log"
 mkdir -p "${TEST_TMP}/bin" "${FAIL2BAN_ETC_DIR}/jail.d" "${FAIL2BAN_ETC_DIR}/filter.d"
 printf 'event log\n' > "${TEST_TMP}/mxp.log"
 cat > "$FAIL2BAN_CLIENT_BIN" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_FAIL2BAN_CLIENT_LOG"
 [[ "${FAIL2BAN_VALIDATE_FAIL:-0}" != 1 ]]
 EOF
 cat > "$FAIL2BAN_SYSTEMCTL" <<'EOF'
@@ -31,8 +33,6 @@ chmod +x "$FAIL2BAN_CLIENT_BIN" "$FAIL2BAN_SYSTEMCTL"
 source "${REPO_DIR}/lib/common.sh"
 # shellcheck source=/dev/null
 source "${REPO_DIR}/lib/fail2ban.sh"
-cur_dir="$REPO_DIR"
-Enable_Fail2ban=y
 
 fail2ban_reconcile "${TEST_TMP}/mxp.log" > "${TEST_TMP}/first.out"
 grep -Fqx 'enabled = true' "${FAIL2BAN_ETC_DIR}/jail.d/lnmp-mxp-wordpress.local" \
@@ -51,6 +51,14 @@ grep -Fq 'enable fail2ban' "$FAKE_SYSTEMCTL_LOG" || fail 'service was not enable
 grep -Fq 'restart fail2ban' "$FAKE_SYSTEMCTL_LOG" || fail 'service was not restarted'
 fail2ban_reconcile "${TEST_TMP}/mxp.log" > "${TEST_TMP}/second.out"
 grep -Fq 'already current' "${TEST_TMP}/second.out" || fail 'idempotent result missing'
+[[ "$(wc -l < "$FAKE_FAIL2BAN_CLIENT_LOG" | tr -d ' ')" = 2 ]] \
+    || fail 'idempotent reconciliation did not validate the complete configuration'
+
+fail2ban_reconcile '' > "${TEST_TMP}/disable.out"
+[[ ! -e "${FAIL2BAN_ETC_DIR}/jail.d/lnmp-mxp-wordpress.local" ]] \
+    || fail 'empty desired state did not remove the managed MDT jail'
+[[ ! -e "${FAIL2BAN_ETC_DIR}/filter.d/mxp-wordpress-direct-file.conf" ]] \
+    || fail 'empty desired state did not remove the managed MDT filter'
 
 printf 'operator override\n' > "${FAIL2BAN_ETC_DIR}/jail.d/lnmp.local"
 printf 'changed filter\n' > "${TEST_TMP}/changed-filter"

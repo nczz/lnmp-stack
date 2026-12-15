@@ -46,6 +46,8 @@ jobs:
         run: bash tests/security_php_privacy_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
+      - name: Fail2ban reconciliation
+        run: bash tests/security_fail2ban_test.sh
       - name: Firewall behavior
         run: sudo bash tests/firewall_test.sh
 
@@ -86,6 +88,8 @@ jobs:
         run: bash tests/security_php_privacy_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
+      - name: Fail2ban reconciliation
+        run: bash tests/security_fail2ban_test.sh
       - name: Firewall behavior
         run: bash tests/firewall_test.sh
       - name: OS detection
