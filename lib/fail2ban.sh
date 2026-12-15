@@ -43,6 +43,7 @@ _fail2ban_render_mdt_jail() {
 enabled = true
 filter = mxp-wordpress-direct-file
 logpath = ${log_path}
+logtimezone = UTC
 maxretry = 1
 findtime = 600
 bantime = 3600

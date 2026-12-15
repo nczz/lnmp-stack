@@ -39,6 +39,8 @@ grep -Fqx 'enabled = true' "${FAIL2BAN_ETC_DIR}/jail.d/lnmp-mxp-wordpress.local"
     || fail 'managed MDT jail was not enabled'
 grep -Fqx "logpath = ${TEST_TMP}/mxp.log" "${FAIL2BAN_ETC_DIR}/jail.d/lnmp-mxp-wordpress.local" \
     || fail 'managed MDT jail did not use the selected log'
+grep -Fqx 'logtimezone = UTC' "${FAIL2BAN_ETC_DIR}/jail.d/lnmp-mxp-wordpress.local" \
+    || fail 'managed MDT jail did not parse canonical timestamps as UTC'
 cmp -s "$FAIL2BAN_FILTER_SOURCE" "${FAIL2BAN_ETC_DIR}/filter.d/mxp-wordpress-direct-file.conf" \
     || fail 'managed MXP_F2B_V1 filter differs from its source'
 BACKUP_DIR=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/first.out")
