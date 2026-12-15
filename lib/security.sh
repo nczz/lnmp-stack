@@ -57,33 +57,9 @@ _harden_nginx() {
 }
 
 _install_fail2ban() {
-    log_info "Installing fail2ban..."
-    wait_apt_lock
-    apt-get -y install fail2ban 2>&1 | tee -a "$LOG_FILE"
-    [[ ${PIPESTATUS[0]} -eq 0 ]] || { _confirm_skip_optional_feature "fail2ban" "Enable_Fail2ban='n'"; return 0; }
-
-    cat > /etc/fail2ban/jail.local <<'EOF'
-[DEFAULT]
-bantime = 3600
-findtime = 600
-maxretry = 5
-
-[sshd]
-enabled = true
-port = ssh
-filter = sshd
-logpath = /var/log/auth.log
-
-[nginx-http-auth]
-enabled = true
-port = http,https
-filter = nginx-http-auth
-logpath = /home/wwwlogs/*.log
-EOF
-
-    systemctl enable fail2ban
-    systemctl restart fail2ban
-    log_ok "fail2ban installed."
+    log_info "Reconciling fail2ban..."
+    fail2ban_reconcile "${Fail2ban_MDT_Log:-}"
+    log_ok "fail2ban installed and reconciled."
 }
 
 _setup_ufw() {

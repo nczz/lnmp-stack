@@ -287,6 +287,23 @@ lnmp --yes db repair-clients
 lnmp upgrade plan
 ```
 
+For a full install, set `Enable_Fail2ban='y'`. On an existing host, the
+explicit reconciliation command is itself the enablement authorization:
+
+```bash
+lnmp --yes security fail2ban
+# Or select a thresholded WordPress signal log without embedding a site path in
+# the project:
+lnmp --yes security fail2ban --mdt-log /absolute/path/to/.mxp-fail2ban.log
+```
+
+The command owns only `jail.d/lnmp*.local` and the matching
+`filter.d/mxp-wordpress-direct-file.conf`; it preserves `jail.local` and
+operator-owned jails. It validates the complete Fail2ban configuration,
+restarts only after validation, and restores managed files on failure. The MDT
+jail intentionally accepts only `route=direct`; Cloudflare client IPs require
+an edge-capable action rather than a host-firewall ban.
+
 The database repair exposes current MariaDB client names required by WP-CLI
 (`mariadb`, `mariadb-dump`, `mariadb-check`) plus admin/import and legacy
 compatibility names. Fresh installs and database upgrades do this

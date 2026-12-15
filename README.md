@@ -300,7 +300,8 @@ operator-managed log policies are not rewritten by component upgrades.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `Enable_Fail2ban` | `n` | SSH + Nginx brute-force protection |
+| `Enable_Fail2ban` | `n` | Install and reconcile managed SSH + Nginx jails. Existing hosts apply changes with `lnmp --yes security fail2ban`. |
+| `Fail2ban_MDT_Log` | (empty) | Optional absolute `MDT_SECURITY_FAIL2BAN_LOG_PATH`; enables the managed direct-origin `MXP_F2B_V1` jail. |
 | `Firewall` | `iptables` | `ufw`, `iptables`, or `n` (disabled). Firewall modes open IPv4/IPv6 SSH, HTTP, and HTTPS. |
 | `Acme_Email` | (empty) | Email for Let's Encrypt/acme.sh registration. Optional (used only for expiry notices). Enables unattended SSL issuance. Can also be set via `ACME_EMAIL` env. |
 

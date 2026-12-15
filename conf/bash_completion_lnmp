@@ -25,7 +25,7 @@ _lnmp_completion() {
             if [[ "${COMP_WORDS[1]}" = "vhost" ]]; then
                 COMPREPLY=( $(compgen -W "--mode" -- "${cur}") )
             else
-                COMPREPLY=( $(compgen -W "php-script-guard unknown-host service-logs php-exception-privacy vhost-modes" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "fail2ban php-script-guard wordpress-hardening unknown-host service-logs php-exception-privacy vhost-modes" -- "${cur}") )
             fi
             ;;
         crowdsec)

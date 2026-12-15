@@ -11,6 +11,8 @@ source "${LNMP_DIR}/lnmp.conf"
 [[ -f "${LNMP_DIR}/lnmp.conf.local" ]] && source "${LNMP_DIR}/lnmp.conf.local"
 # shellcheck source=../lib/common.sh
 source "${LNMP_DIR}/lib/common.sh"
+# shellcheck source=../lib/fail2ban.sh
+source "${LNMP_DIR}/lib/fail2ban.sh"
 # shellcheck source=../lib/security_repair.sh
 source "${LNMP_DIR}/lib/security_repair.sh"
 # shellcheck source=../lib/vhost_security.sh
@@ -19,9 +21,11 @@ source "${LNMP_DIR}/lib/vhost_security.sh"
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp security {php-script-guard|wordpress-hardening|unknown-host|service-logs|php-exception-privacy|vhost-modes}
+  lnmp security {fail2ban|php-script-guard|wordpress-hardening|unknown-host|service-logs|php-exception-privacy|vhost-modes}
 
 Commands:
+  fail2ban          Install or reconcile managed SSH/Nginx jails. Optional:
+                    --mdt-log <absolute-path> enables the direct MXP_F2B_V1 jail.
   php-script-guard  Add missing-script guards to unguarded FastCGI locations
                     and PHP-case guards to recognized generic handlers.
   wordpress-hardening
@@ -60,6 +64,28 @@ reject_extra_args() {
 }
 
 case "${1:-}" in
+    fail2ban)
+        shift
+        fail2ban_log="${Fail2ban_MDT_Log:-}"
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --mdt-log)
+                    [[ $# -ge 2 && -n "$2" ]] \
+                        || die_code "$EX_USAGE" 'Usage: lnmp security fail2ban [--mdt-log <absolute-path>]'
+                    fail2ban_log="$2"
+                    shift 2
+                    ;;
+                --help|-h|help)
+                    echo 'Usage: lnmp security fail2ban [--mdt-log <absolute-path>]'
+                    exit 0
+                    ;;
+                *)
+                    die_code "$EX_USAGE" "Unexpected argument: $1. Usage: lnmp security fail2ban [--mdt-log <absolute-path>]"
+                    ;;
+            esac
+        done
+        security_fail2ban "$fail2ban_log"
+        ;;
     php-script-guard)
         shift
         case "${1:-}" in

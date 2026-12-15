@@ -70,6 +70,7 @@ source "${LNMP_DIR}/lib/nginx.sh"
 source "${LNMP_DIR}/lib/mysql.sh"
 source "${LNMP_DIR}/lib/php.sh"
 source "${LNMP_DIR}/lib/extensions.sh"
+source "${LNMP_DIR}/lib/fail2ban.sh"
 source "${LNMP_DIR}/lib/security.sh"
 source "${LNMP_DIR}/lib/verify.sh"
 
