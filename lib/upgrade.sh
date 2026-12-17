@@ -1827,7 +1827,7 @@ _upgrade_php() {
     local backup_root backup_php ext before_modules after_modules current_pid
     local old_extension_dir new_extension_dir effective_extension_dir old_series target_series
     local config_snapshot scan_snapshot deploy_state same_series=0
-    local -a installed_extensions=()
+    local -a installed_extensions=() PHP_UPGRADE_ACTIVE_DEPENDENTS=()
     unset PHP_DEPLOY_PREVIOUS
     PHP_INI_ROOT=$(_upgrade_php_config_root) \
         || die "Cannot determine active PHP configuration root."
@@ -1839,6 +1839,7 @@ _upgrade_php() {
     old_series="${old_series%.*}"
     target_series="${PHP_VER%.*}"
     [[ "$old_series" = "$target_series" ]] && same_series=1
+    mapfile -t PHP_UPGRADE_ACTIVE_DEPENDENTS < <(_upgrade_capture_active_services nginx)
 
     backup_root=$(_upgrade_backup_root php)
     backup_php="${backup_root}/php"

@@ -495,10 +495,12 @@ Service interruption contracts are component-specific:
   terminated after that bound. A late rollback may require a brief restart.
 - PHP-FPM, Redis, Memcached, and database activation includes a bounded service
   stop/restart even though compilation and staging happen before the stop.
+  A previously active Nginx service is restored immediately after PHP-FPM when
+  an operator-owned systemd dependency propagates that stop.
 - Explicit `lnmp restart`, host restart, and reboot interrupt active
   connections. CrowdSec or Hub failure remains fail-open at local Nginx.
 
-The privileged upgrade harness starts from the exact published v1.7.45 commit,
+The privileged upgrade harness starts from the exact published v1.7.46 commit,
 keeps short requests and throttled transfers active across Nginx activation,
 compares operator configuration, vhosts, certificates, webroots, symlinks,
 modes, ownership, service overrides, and version state, injects a

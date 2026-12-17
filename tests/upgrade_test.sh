@@ -1052,6 +1052,18 @@ _upgrade_restore_active_services php-fpm nginx \
     || fail 'previously active web services must recover after a database restart'
 assert_eq 'start:php-fpm start:nginx' "$SYSTEMCTL_CALLS" \
     'database-dependent service restart order'
+SERVICE_STATE[php-fpm]=inactive
+SERVICE_STATE[nginx]=inactive
+SYSTEMCTL_CALLS=''
+PHP_UPGRADE_ACTIVE_DEPENDENTS=(nginx)
+_php_fpm_master_pid() { printf '123'; }
+readlink() { printf '/usr/local/php/sbin/php-fpm'; }
+_start_php_fpm_candidate /usr/local/php /usr/local/php/etc/php-fpm.conf php-fpm \
+    || fail 'PHP activation must restore a previously active Nginx dependency'
+assert_eq 'start:php-fpm start:nginx' "$SYSTEMCTL_CALLS" \
+    'PHP activation dependent-service restart order'
+unset -f _php_fpm_master_pid readlink
+unset PHP_UPGRADE_ACTIVE_DEPENDENTS
 SERVICE_STATE[nginx]=inactive
 SYSTEMCTL_FAIL_START=nginx
 if _upgrade_restore_active_services nginx; then

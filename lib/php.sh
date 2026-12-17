@@ -33,6 +33,17 @@ _php_fpm_wait_for_exit() {
     return 1
 }
 
+_php_restore_active_dependents() {
+    local dependent
+    for dependent in "${PHP_UPGRADE_ACTIVE_DEPENDENTS[@]:-}"; do
+        [[ -n "$dependent" ]] || continue
+        if ! systemctl is-active --quiet "$dependent"; then
+            systemctl start "$dependent" || return 1
+        fi
+        systemctl is-active --quiet "$dependent" || return 1
+    done
+}
+
 _start_php_fpm_candidate() {
     local live_prefix="$1" config="$2" service="$3" i pid actual
     systemctl reset-failed "$service" 2>/dev/null || true
@@ -40,7 +51,10 @@ _start_php_fpm_candidate() {
     for ((i = 0; i < 10; i++)); do
         pid=$(_php_fpm_master_pid || true)
         actual=$(readlink -f "/proc/${pid}/exe" 2>/dev/null || true)
-        [[ "$actual" = "${live_prefix}/sbin/php-fpm" ]] && return 0
+        if [[ "$actual" = "${live_prefix}/sbin/php-fpm" ]]; then
+            _php_restore_active_dependents || return 1
+            return 0
+        fi
         sleep 1
     done
     systemctl stop "$service" 2>/dev/null || true
@@ -48,7 +62,10 @@ _start_php_fpm_candidate() {
     for ((i = 0; i < 10; i++)); do
         pid=$(_php_fpm_master_pid || true)
         actual=$(readlink -f "/proc/${pid}/exe" 2>/dev/null || true)
-        [[ "$actual" = "${live_prefix}/sbin/php-fpm" ]] && return 0
+        if [[ "$actual" = "${live_prefix}/sbin/php-fpm" ]]; then
+            _php_restore_active_dependents || return 1
+            return 0
+        fi
         sleep 1
     done
     return 1

@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.47 — 2026-12-18
+
+### PHP-Dependent Service Continuity
+
+- Preserve the pre-upgrade active state of Nginx across PHP-FPM activation,
+  including operator-owned systemd `Requires=php-fpm.service` ordering that
+  propagates a PHP-FPM stop to Nginx.
+- Treat failure to restore a previously active dependent service as a PHP
+  deployment failure so the existing rollback transaction remains authoritative.
+- Add behavior coverage for dependent-service restoration and move the
+  privileged released-version fixture to v1.7.46.
+
 ## v1.7.46 — 2026-12-18
 
 ### Live-Safe PHP Build Capacity

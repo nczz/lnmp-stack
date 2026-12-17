@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 022
 
-readonly RELEASE_COMMIT=cff56d131dbe35c3b1b482c258a3420cbbdc1ad9
+readonly RELEASE_COMMIT=2309c1fe2477eaad0087cb2efd975211a3c5b18b
 readonly RELEASE_REPOSITORY=https://github.com/nczz/lnmp-stack.git
 readonly RELEASE_ROOT=/opt/lnmp-stack
 
