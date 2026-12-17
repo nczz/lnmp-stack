@@ -837,6 +837,20 @@ assert_eq 2596 \
     "$(LNMP_UPGRADE_BUILD_MEMORY_MB=1500 _upgrade_required_build_swap_mb)" \
     'low-memory PHP build temporary swap size'
 
+BUILD_MEMINFO="${TEST_TMP}/build-memory.meminfo"
+cat > "$BUILD_MEMINFO" <<'EOF'
+MemTotal:        4194304 kB
+MemAvailable:    2097152 kB
+SwapTotal:        524288 kB
+SwapFree:         262144 kB
+EOF
+assert_eq 2304 \
+    "$(LNMP_UPGRADE_MEMINFO_FILE="$BUILD_MEMINFO" _upgrade_build_memory_mb)" \
+    'PHP build memory uses currently available RAM plus free swap'
+assert_eq 1792 \
+    "$(LNMP_UPGRADE_MEMINFO_FILE="$BUILD_MEMINFO" _upgrade_required_build_swap_mb)" \
+    'PHP build swap covers consumed RAM and swap capacity'
+
 BUILD_SWAP_BIN="${TEST_TMP}/build-swap-bin"
 BUILD_SWAP_FILE="${TEST_TMP}/state/upgrade-build.swap"
 BUILD_SWAP_ACTIVE="${TEST_TMP}/active-swaps"

@@ -426,10 +426,12 @@ restores the previous binary/prefix when validation fails. PHP patch upgrades
 retain same-ABI extension binaries, including custom loaders, and require the
 exact pre-upgrade module inventory afterward. A reviewed PHP release-series
 transition rebuilds project-supported extensions and rejects unmanaged ones
-before mutation. Before compiling PHP, hosts with less than 4 GiB of RAM plus
-swap receive a root-only temporary swap file sized to meet that build-memory
-floor. It is not added to `fstab`; successful, failed, and explicit cleanup
-paths deactivate and remove it. PHP is installed into a same-filesystem
+before mutation. Before compiling PHP, hosts with less than 4 GiB of currently
+available RAM plus free swap receive a root-only temporary swap file sized to
+meet that build-memory floor. This preserves headroom for live services instead
+of treating memory they already consume as build capacity. The swap file is not
+added to `fstab`; successful, failed, and explicit cleanup paths deactivate and
+remove it. PHP is installed into a same-filesystem
 candidate prefix seeded from the active configuration, checked for the exact
 target version, and swapped into place only after the core build succeeds;
 PHP-FPM is not stopped during core PHP compilation. Each run writes
@@ -496,7 +498,7 @@ Service interruption contracts are component-specific:
 - Explicit `lnmp restart`, host restart, and reboot interrupt active
   connections. CrowdSec or Hub failure remains fail-open at local Nginx.
 
-The privileged upgrade harness starts from the exact published v1.7.44 commit,
+The privileged upgrade harness starts from the exact published v1.7.45 commit,
 keeps short requests and throttled transfers active across Nginx activation,
 compares operator configuration, vhosts, certificates, webroots, symlinks,
 modes, ownership, service overrides, and version state, injects a

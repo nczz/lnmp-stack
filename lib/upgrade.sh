@@ -729,8 +729,8 @@ _upgrade_build_memory_mb() {
         printf '%s' "$LNMP_UPGRADE_BUILD_MEMORY_MB"
         return 0
     fi
-    awk '/^(MemTotal|SwapTotal):/ { total += $2 } END {
-        if (total > 0) print int(total / 1024)
+    awk '/^(MemAvailable|SwapFree):/ { available += $2 } END {
+        if (available > 0) print int(available / 1024)
     }' "$meminfo" 2>/dev/null
 }
 

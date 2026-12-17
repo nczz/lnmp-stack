@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.46 — 2026-12-18
+
+### Live-Safe PHP Build Capacity
+
+- Size temporary PHP build swap from currently available RAM and free swap
+  instead of total installed capacity, preserving memory already used by live
+  services and preventing compiler OOM termination during patch upgrades.
+- Extend the upgrade behavior gate with deterministic consumed-memory coverage
+  and move the privileged released-version fixture to v1.7.45.
+
 ## v1.7.45 — 2026-12-18
 
 ### Coordinated Security Release
