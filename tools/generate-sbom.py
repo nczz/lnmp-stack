@@ -72,6 +72,74 @@ REDIS_ADVISORIES = [
     ),
 ]
 
+FIXED_ADVISORY_GROUPS = [
+    {
+        "components": ("nginx",),
+        "source": {
+            "name": "Nginx Security Advisories",
+            "url": "https://nginx.org/en/security_advisories.html",
+        },
+        "detail": (
+            "The pinned Nginx 1.30.9 stable release is outside the affected "
+            "range and contains the upstream fix."
+        ),
+        "recommendation": "Remain on Nginx 1.30.9 or a later security release.",
+        "advisories": (
+            ("CVE-2026-137663", "medium"),
+            ("CVE-2026-141128", "medium"),
+            ("CVE-2026-141132", "medium"),
+            ("CVE-2026-141133", "medium"),
+            ("CVE-2026-141135", "medium"),
+            ("CVE-2026-141138", "medium"),
+        ),
+    },
+    {
+        "components": ("php-8.2", "php-8.3", "php-8.4", "php-8.5"),
+        "source": {
+            "name": "PHP 8 ChangeLog",
+            "url": "https://www.php.net/ChangeLog-8.php#8.4.29",
+        },
+        "detail": (
+            "Every pinned PHP release series is at its 17 December 2026 "
+            "security release and contains the upstream fix."
+        ),
+        "recommendation": "Remain on the pinned PHP targets or later security releases.",
+        "advisories": (
+            ("CVE-2026-151113", "critical"),
+            ("CVE-2026-150630", "critical"),
+            ("CVE-2024-8928", "high"),
+            ("CVE-2026-150739", "high"),
+            ("CVE-2026-150387", "medium"),
+            ("CVE-2026-151070", "critical"),
+            ("CVE-2026-151083", "medium"),
+            ("CVE-2026-151112", "medium"),
+            ("CVE-2026-150728", "medium"),
+            ("CVE-2026-151055", "medium"),
+            ("CVE-2026-151056", "medium"),
+            ("CVE-2026-128988", "critical"),
+            ("CVE-2026-150185", "high"),
+            ("CVE-2026-150690", "medium"),
+            ("CVE-2026-150691", "critical"),
+        ),
+    },
+    {
+        "components": ("composer",),
+        "source": {
+            "name": "Composer Security Advisory",
+            "url": (
+                "https://github.com/composer/composer/security/advisories/"
+                "GHSA-9hpw-685q-356f"
+            ),
+        },
+        "detail": (
+            "The pinned Composer 2.11.4 release contains the upstream fix for "
+            "untrusted-project code execution."
+        ),
+        "recommendation": "Remain on Composer 2.11.4 or a later security release.",
+        "advisories": (("GHSA-9hpw-685q-356f", "high"),),
+    },
+]
+
 
 def load_values() -> dict[str, str]:
     names = {"SECURITY_BASELINE_DATE", "OPENSSL_SECURITY_PATCHSET"}
@@ -151,7 +219,8 @@ def build_bom(
                 ],
             }
         )
-    redis_ref = next(item["bom-ref"] for item in components if item["name"] == "redis")
+    refs_by_name = {item["name"]: item["bom-ref"] for item in components}
+    redis_ref = refs_by_name["redis"]
     vulnerabilities = []
     for cve, severity, detail in REDIS_ADVISORIES:
         vulnerabilities.append(
@@ -170,6 +239,22 @@ def build_bom(
                 "recommendation": "Remain on Redis 8.12.2 or a later security release.",
             }
         )
+    for group in FIXED_ADVISORY_GROUPS:
+        affected_refs = [{"ref": refs_by_name[name]} for name in group["components"]]
+        for identifier, severity in group["advisories"]:
+            vulnerabilities.append(
+                {
+                    "id": identifier,
+                    "source": group["source"],
+                    "ratings": [{"severity": severity, "method": "other"}],
+                    "analysis": {
+                        "state": "resolved_with_pedigree",
+                        "detail": group["detail"],
+                    },
+                    "affects": affected_refs,
+                    "recommendation": group["recommendation"],
+                }
+            )
     baseline = values["SECURITY_BASELINE_DATE"]
     return {
         "bomFormat": "CycloneDX",

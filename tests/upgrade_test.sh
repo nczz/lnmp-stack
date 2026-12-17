@@ -544,10 +544,10 @@ assert_eq MISSING "$(_upgrade_version_status '' 1.0.0)" 'missing version'
 assert_eq CURRENT "$(_upgrade_version_status 1.0.0 1.0.0)" 'current version'
 assert_eq OUTDATED "$(_upgrade_version_status 1.0.0 1.0.1)" 'patch upgrade'
 assert_eq AHEAD "$(_upgrade_version_status 1.1.0 1.0.9)" 'downgrade refusal'
-assert_eq 8.4 "$(_upgrade_version_series 8.4.28)" 'PHP release series'
+assert_eq 8.4 "$(_upgrade_version_series 8.4.29)" 'PHP release series'
 assert_eq 11.4 "$(_upgrade_version_series 11.4.13-MariaDB)" 'MariaDB release series'
 
-_upgrade_requires_explicit_review php 8.3.15 8.4.28 \
+_upgrade_requires_explicit_review php 8.3.15 8.4.29 \
     || fail 'PHP series transition must require review'
 _upgrade_requires_explicit_review db 10.11.11 11.4.13 \
     || fail 'MariaDB series transition must require review'
@@ -557,7 +557,7 @@ _upgrade_requires_explicit_review redis 7.2.7 8.10.3 \
     || fail 'Redis major transition must require review'
 _upgrade_requires_explicit_review wp-cli 2.12.0 3.0.1 \
     || fail 'WP-CLI major transition must require review'
-! _upgrade_requires_explicit_review php 8.4.27 8.4.28 \
+! _upgrade_requires_explicit_review php 8.4.28 8.4.29 \
     || fail 'PHP patch upgrade must remain automatable'
 ! _upgrade_requires_explicit_review redis 8.10.1 8.10.3 \
     || fail 'Redis patch upgrade must remain automatable'
@@ -1082,11 +1082,11 @@ _upgrade_state_or_empty() {
 }
 _upgrade_php_security_hardened() { return 0; }
 _upgrade_generated_phpinfo_absent() { return 0; }
-assert_eq 8.3.37 "$(_upgrade_target_version php)" 'PHP 8.3 patch target'
+assert_eq 8.3.38 "$(_upgrade_target_version php)" 'PHP 8.3 patch target'
 RUNTIME[php]=8.2.35
-assert_eq 8.2.36 "$(_upgrade_target_version php)" 'PHP 8.2 patch target'
+assert_eq 8.2.37 "$(_upgrade_target_version php)" 'PHP 8.2 patch target'
 RUNTIME[php]=8.5.12
-assert_eq 8.5.13 "$(_upgrade_target_version php)" 'PHP 8.5 patch target'
+assert_eq 8.5.14 "$(_upgrade_target_version php)" 'PHP 8.5 patch target'
 RUNTIME[php]=8.3.15
 Enable_Nginx_Openssl=n
 assert_eq REVIEW "$(_upgrade_component_status nginx)" 'v1.3 Nginx transition'

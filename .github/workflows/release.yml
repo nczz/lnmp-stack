@@ -47,6 +47,7 @@ jobs:
           bash tests/security_service_logs_test.sh
           bash tests/security_php_privacy_test.sh
           bash tests/security_baseline_test.sh
+          bash tests/security_fail2ban_test.sh
           sudo bash tests/firewall_test.sh
 
   security:
@@ -99,6 +100,7 @@ jobs:
           bash tests/security_service_logs_test.sh
           bash tests/security_php_privacy_test.sh
           bash tests/security_baseline_test.sh
+          bash tests/security_fail2ban_test.sh
           bash tests/firewall_test.sh
           EXPECTED_UBUNTU=${{ matrix.ubuntu }} bash tests/ubuntu_compatibility_test.sh
 

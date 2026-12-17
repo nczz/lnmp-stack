@@ -3,6 +3,7 @@ set -euo pipefail
 
 REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 UBUNTU=${LNMP_UPGRADE_UBUNTU:-24.04}
+PLATFORM=${LNMP_UPGRADE_PLATFORM:-linux/amd64}
 KEEP_CONTAINER=${LNMP_E2E_KEEP_CONTAINER:-0}
 RUN_FAULT=${LNMP_UPGRADE_FAULT:-}
 CONTAINER_PREFIX=${LNMP_UPGRADE_CONTAINER:-lnmp-upgrade-e2e-$$}
@@ -13,6 +14,10 @@ case "$UBUNTU" in
     24.04) UBUNTU_IMAGE='ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391' ;;
     26.04) UBUNTU_IMAGE='ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd' ;;
     *) printf 'FAIL: unsupported Ubuntu fixture: %s\n' "$UBUNTU" >&2; exit 1 ;;
+esac
+case "$PLATFORM" in
+    linux/amd64 | linux/arm64) ;;
+    *) printf 'FAIL: unsupported Docker platform: %s\n' "$PLATFORM" >&2; exit 1 ;;
 esac
 [[ -n "$RUN_FAULT" ]] || { [[ "$UBUNTU" == 24.04 ]] && RUN_FAULT=1 || RUN_FAULT=0; }
 IMAGE=${LNMP_UPGRADE_IMAGE:-lnmp-stack-upgrade-e2e:${UBUNTU}}
@@ -74,7 +79,7 @@ start_container() {
     docker run --detach \
         --name "$container" \
         --hostname lnmp-upgrade-e2e \
-        --platform linux/amd64 \
+        --platform "$PLATFORM" \
         --privileged \
         --cgroupns=private \
         --tmpfs /run \
@@ -86,9 +91,9 @@ start_container() {
 
 command -v docker >/dev/null 2>&1 || fail 'docker is required'
 docker info >/dev/null 2>&1 || fail 'Docker daemon is unavailable'
-printf 'Building released-version upgrade image for Ubuntu %s...\n' "$UBUNTU"
+printf 'Building released-version upgrade image for Ubuntu %s on %s...\n' "$UBUNTU" "$PLATFORM"
 docker build \
-    --platform linux/amd64 \
+    --platform "$PLATFORM" \
     --build-arg "UBUNTU_IMAGE=${UBUNTU_IMAGE}" \
     --file "$REPO_DIR/tests/integration/upgrade/Dockerfile" \
     --tag "$IMAGE" \

@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.45 — 2026-12-18
+
+### Coordinated Security Release
+
+- Update Nginx stable to 1.30.9 for the 9 December security fixes, including
+  request-body, TLS 1.3, header-name validation, document-root, HTTP/3/OCSP,
+  and MP4 worker-memory vulnerabilities.
+- Update every supported PHP patch target to the 17 December security releases:
+  8.2.37, 8.3.38, 8.4.29, and 8.5.14, while retaining PHP 8.4 as the
+  fresh-install series.
+- Update Composer to 2.11.4 for the untrusted-project code-execution fix,
+  acme.sh to 3.1.8 for certificate and deploy-hook hardening, and Memcached to
+  1.6.47 for its security and stability fixes.
+- Record the reviewed Nginx, PHP, Composer, and Redis findings in the generated
+  CycloneDX SBOM with upstream evidence, and move the released-version
+  integration fixture to the immediately preceding v1.7.44 release.
+
 ## v1.7.44 — 2026-12-15
 
 ### Noninteractive Database Verification

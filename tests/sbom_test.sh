@@ -30,31 +30,40 @@ for component in bom['components']:
     assert component['hashes'][0]['alg'] == 'SHA-256'
     assert len(component['hashes'][0]['content']) == 64
     assert component['externalReferences'][0]['url'].startswith('https://')
-redis_ref = next(
-    component["bom-ref"] for component in bom["components"]
-    if component["name"] == "redis"
-)
+refs_by_name = {
+    component["name"]: component["bom-ref"] for component in bom["components"]
+}
 by_id = {item["id"]: item for item in bom["vulnerabilities"]}
-assert set(by_id) == {
+redis_ids = {
     "CVE-2026-25243",
     "CVE-2026-23631",
     "CVE-2026-23479",
-}, by_id
-assert all(item["affects"] == [{"ref": redis_ref}] for item in by_id.values())
-assert all(item["analysis"]["state"] == "not_affected" for item in by_id.values())
-assert all("8.6.3" in item["analysis"]["detail"] for item in by_id.values())
-assert all("8.12.2" in item["analysis"]["detail"] for item in by_id.values())
-assert all(
-    item["source"] == {
+}
+fixed_ids = {
+    identifier
+    for group in generator.FIXED_ADVISORY_GROUPS
+    for identifier, _ in group["advisories"]
+}
+assert set(by_id) == redis_ids | fixed_ids, by_id
+for identifier in redis_ids:
+    item = by_id[identifier]
+    assert item["affects"] == [{"ref": refs_by_name["redis"]}]
+    assert item["analysis"]["state"] == "not_affected"
+    assert "8.6.3" in item["analysis"]["detail"]
+    assert "8.12.2" in item["analysis"]["detail"]
+    assert item["source"] == {
         "name": "Redis Security Advisory",
-        "url": (
-            "https://redis.io/blog/"
-            "security-advisory-cve202623479-cve202625243-cve-2026-25588-"
-            "cve202625589-cve-2026-23631"
-        ),
+        "url": generator.REDIS_SECURITY_ADVISORY_URL,
     }
-    for item in by_id.values()
-)
+for group in generator.FIXED_ADVISORY_GROUPS:
+    expected_refs = [{"ref": refs_by_name[name]} for name in group["components"]]
+    for identifier, severity in group["advisories"]:
+        item = by_id[identifier]
+        assert item["affects"] == expected_refs
+        assert item["ratings"] == [{"severity": severity, "method": "other"}]
+        assert item["analysis"]["state"] == "resolved_with_pedigree"
+        assert item["analysis"]["detail"] == group["detail"]
+        assert item["source"] == group["source"]
 values = generator.load_values()
 values.update({
     'OPENSSL_PATCH_COUNT': '1',

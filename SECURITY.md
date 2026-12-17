@@ -21,6 +21,12 @@ these controls and are unsupported.
 
 The Redis advisory assessment is version-scoped: Redis' official security matrix records CVE-2026-25243, CVE-2026-23631, and CVE-2026-23479 as fixed in OSS/CE 8.6.3 and corresponding later release lines. The pinned Redis 8.12.2 security release is recorded as `not_affected` with that upstream HTTPS evidence. The release gate rejects unresolved findings and `not_affected`, `false_positive`, or `resolved_with_pedigree` findings that lack explanatory detail and an HTTPS source; it does not claim that any component is permanently CVE-free.
 
+The 2026-12-18 baseline records the Nginx 1.30.9, PHP 8.2.37 / 8.3.38 /
+8.4.29 / 8.5.14, and Composer 2.11.4 security fixes with upstream evidence in
+the generated SBOM. Memcached 1.6.47 and acme.sh 3.1.8 are pinned to their
+security-hardened upstream releases. These findings remain version-scoped;
+future advisories require a new review and release.
+
 ## Reporting a vulnerability
 
 Do not open a public issue for an undisclosed vulnerability. Use GitHub's private vulnerability reporting for `nczz/lnmp-stack` and include affected versions, prerequisites, reproduction steps, and impact. Do not include production credentials or customer data.

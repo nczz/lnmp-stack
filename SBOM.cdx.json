@@ -2,17 +2,17 @@
   "bomFormat": "CycloneDX",
   "components": [
     {
-      "bom-ref": "pkg:generic/nginx@1.30.8",
+      "bom-ref": "pkg:generic/nginx@1.30.9",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://nginx.org/download/nginx-1.30.8.tar.gz"
+          "url": "https://nginx.org/download/nginx-1.30.9.tar.gz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1"
+          "content": "ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039"
         }
       ],
       "name": "nginx",
@@ -22,10 +22,10 @@
           "value": "false"
         }
       ],
-      "purl": "pkg:generic/nginx@1.30.8",
+      "purl": "pkg:generic/nginx@1.30.9",
       "scope": "required",
       "type": "application",
-      "version": "1.30.8"
+      "version": "1.30.9"
     },
     {
       "bom-ref": "pkg:generic/openssl@3.5.10",
@@ -106,17 +106,17 @@
       "version": "11.4.14"
     },
     {
-      "bom-ref": "pkg:generic/php-8.2@8.2.36",
+      "bom-ref": "pkg:generic/php-8.2@8.2.37",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://www.php.net/distributions/php-8.2.36.tar.xz"
+          "url": "https://www.php.net/distributions/php-8.2.37.tar.xz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "df50a00d2b453096608bf2bd98a9fab9a3df8678a77b93011b65c3cfe9a018fa"
+          "content": "aa378de49f461ec66f17e9f6ed6df755452744680fad67275df60e70b40c4263"
         }
       ],
       "name": "php-8.2",
@@ -126,23 +126,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/php-8.2@8.2.36",
+      "purl": "pkg:generic/php-8.2@8.2.37",
       "scope": "optional",
       "type": "application",
-      "version": "8.2.36"
+      "version": "8.2.37"
     },
     {
-      "bom-ref": "pkg:generic/php-8.3@8.3.37",
+      "bom-ref": "pkg:generic/php-8.3@8.3.38",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://www.php.net/distributions/php-8.3.37.tar.xz"
+          "url": "https://www.php.net/distributions/php-8.3.38.tar.xz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0237af84478b7a7649d3964153f1b8653d622550b846f56d63062de683fb86bb"
+          "content": "c66ae4a604629c44af9a702a60961053cbc989c3b1796c5d8f525a5a8f0ea415"
         }
       ],
       "name": "php-8.3",
@@ -152,23 +152,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/php-8.3@8.3.37",
+      "purl": "pkg:generic/php-8.3@8.3.38",
       "scope": "optional",
       "type": "application",
-      "version": "8.3.37"
+      "version": "8.3.38"
     },
     {
-      "bom-ref": "pkg:generic/php-8.4@8.4.28",
+      "bom-ref": "pkg:generic/php-8.4@8.4.29",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://www.php.net/distributions/php-8.4.28.tar.xz"
+          "url": "https://www.php.net/distributions/php-8.4.29.tar.xz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0c8ec360e5dd8154f270b2fd50cd44ecc824e6ee39c85f911312b80d4daecd72"
+          "content": "f9b561a9990affaf48d0bec376a6b8c15c3324db0eac178b2a90a31bd285db47"
         }
       ],
       "name": "php-8.4",
@@ -178,23 +178,23 @@
           "value": "false"
         }
       ],
-      "purl": "pkg:generic/php-8.4@8.4.28",
+      "purl": "pkg:generic/php-8.4@8.4.29",
       "scope": "required",
       "type": "application",
-      "version": "8.4.28"
+      "version": "8.4.29"
     },
     {
-      "bom-ref": "pkg:generic/php-8.5@8.5.13",
+      "bom-ref": "pkg:generic/php-8.5@8.5.14",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://www.php.net/distributions/php-8.5.13.tar.xz"
+          "url": "https://www.php.net/distributions/php-8.5.14.tar.xz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f"
+          "content": "1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e"
         }
       ],
       "name": "php-8.5",
@@ -204,10 +204,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/php-8.5@8.5.13",
+      "purl": "pkg:generic/php-8.5@8.5.14",
       "scope": "optional",
       "type": "application",
-      "version": "8.5.13"
+      "version": "8.5.14"
     },
     {
       "bom-ref": "pkg:generic/phpredis@6.3.0",
@@ -392,17 +392,17 @@
       "version": "8.12.2"
     },
     {
-      "bom-ref": "pkg:generic/memcached@1.6.46",
+      "bom-ref": "pkg:generic/memcached@1.6.47",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://memcached.org/files/memcached-1.6.46.tar.gz"
+          "url": "https://memcached.org/files/memcached-1.6.47.tar.gz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a2a91689bfef6b773d7c7d4ddeaf9ceaf6b765e496fe62126db04c5251d0c33e"
+          "content": "1a8ecf423b528147f8fb7a1ef36228e09e705ca58f8f8aa2efc09e7d43b5b13e"
         }
       ],
       "name": "memcached",
@@ -412,10 +412,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/memcached@1.6.46",
+      "purl": "pkg:generic/memcached@1.6.47",
       "scope": "optional",
       "type": "application",
-      "version": "1.6.46"
+      "version": "1.6.47"
     },
     {
       "bom-ref": "pkg:generic/crowdsec@1.8.3",
@@ -626,17 +626,17 @@
       "version": "0.3.6"
     },
     {
-      "bom-ref": "pkg:generic/composer@2.11.3",
+      "bom-ref": "pkg:generic/composer@2.11.4",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://getcomposer.org/download/2.11.3/composer.phar"
+          "url": "https://getcomposer.org/download/2.11.4/composer.phar"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec"
+          "content": "564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de"
         }
       ],
       "name": "composer",
@@ -646,10 +646,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/composer@2.11.3",
+      "purl": "pkg:generic/composer@2.11.4",
       "scope": "optional",
       "type": "application",
-      "version": "2.11.3"
+      "version": "2.11.4"
     },
     {
       "bom-ref": "pkg:generic/wp-cli@3.0.1",
@@ -704,17 +704,17 @@
       "version": "8ad27bd3ac871feabe62f1d926c4067800c1732f"
     },
     {
-      "bom-ref": "pkg:generic/acme.sh@3.1.7",
+      "bom-ref": "pkg:generic/acme.sh@3.1.8",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://github.com/acmesh-official/acme.sh/archive/refs/tags/3.1.7.tar.gz"
+          "url": "https://github.com/acmesh-official/acme.sh/archive/refs/tags/3.1.8.tar.gz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+          "content": "86aaff8ad8b4fd1c93a3fd376d2f7a90640d904fd84ccb28fdb60bdd72a1a3a7"
         }
       ],
       "name": "acme.sh",
@@ -724,10 +724,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/acme.sh@3.1.7",
+      "purl": "pkg:generic/acme.sh@3.1.8",
       "scope": "optional",
       "type": "application",
-      "version": "3.1.7"
+      "version": "3.1.8"
     }
   ],
   "metadata": {
@@ -741,7 +741,7 @@
     "properties": [
       {
         "name": "lnmp:security-baseline-date",
-        "value": "2026-12-08"
+        "value": "2026-12-18"
       },
       {
         "name": "lnmp:release-state",
@@ -752,7 +752,7 @@
         "value": "Direct pinned source and binary artifacts; host distribution packages are inventoried by the deployed OS."
       }
     ],
-    "timestamp": "2026-12-08T00:00:00Z"
+    "timestamp": "2026-12-18T00:00:00Z"
   },
   "specVersion": "1.6",
   "version": 1,
@@ -824,6 +824,647 @@
       "source": {
         "name": "Redis Security Advisory",
         "url": "https://redis.io/blog/security-advisory-cve202623479-cve202625243-cve-2026-25588-cve202625589-cve-2026-23631"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/nginx@1.30.9"
+        }
+      ],
+      "analysis": {
+        "detail": "The pinned Nginx 1.30.9 stable release is outside the affected range and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-137663",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on Nginx 1.30.9 or a later security release.",
+      "source": {
+        "name": "Nginx Security Advisories",
+        "url": "https://nginx.org/en/security_advisories.html"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/nginx@1.30.9"
+        }
+      ],
+      "analysis": {
+        "detail": "The pinned Nginx 1.30.9 stable release is outside the affected range and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-141128",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on Nginx 1.30.9 or a later security release.",
+      "source": {
+        "name": "Nginx Security Advisories",
+        "url": "https://nginx.org/en/security_advisories.html"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/nginx@1.30.9"
+        }
+      ],
+      "analysis": {
+        "detail": "The pinned Nginx 1.30.9 stable release is outside the affected range and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-141132",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on Nginx 1.30.9 or a later security release.",
+      "source": {
+        "name": "Nginx Security Advisories",
+        "url": "https://nginx.org/en/security_advisories.html"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/nginx@1.30.9"
+        }
+      ],
+      "analysis": {
+        "detail": "The pinned Nginx 1.30.9 stable release is outside the affected range and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-141133",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on Nginx 1.30.9 or a later security release.",
+      "source": {
+        "name": "Nginx Security Advisories",
+        "url": "https://nginx.org/en/security_advisories.html"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/nginx@1.30.9"
+        }
+      ],
+      "analysis": {
+        "detail": "The pinned Nginx 1.30.9 stable release is outside the affected range and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-141135",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on Nginx 1.30.9 or a later security release.",
+      "source": {
+        "name": "Nginx Security Advisories",
+        "url": "https://nginx.org/en/security_advisories.html"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/nginx@1.30.9"
+        }
+      ],
+      "analysis": {
+        "detail": "The pinned Nginx 1.30.9 stable release is outside the affected range and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-141138",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on Nginx 1.30.9 or a later security release.",
+      "source": {
+        "name": "Nginx Security Advisories",
+        "url": "https://nginx.org/en/security_advisories.html"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-151113",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "critical"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-150630",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "critical"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2024-8928",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "high"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-150739",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "high"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-150387",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-151070",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "critical"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-151083",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-151112",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-150728",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-151055",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-151056",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-128988",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "critical"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-150185",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "high"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-150690",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/php-8.2@8.2.37"
+        },
+        {
+          "ref": "pkg:generic/php-8.3@8.3.38"
+        },
+        {
+          "ref": "pkg:generic/php-8.4@8.4.29"
+        },
+        {
+          "ref": "pkg:generic/php-8.5@8.5.14"
+        }
+      ],
+      "analysis": {
+        "detail": "Every pinned PHP release series is at its 17 December 2026 security release and contains the upstream fix.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "CVE-2026-150691",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "critical"
+        }
+      ],
+      "recommendation": "Remain on the pinned PHP targets or later security releases.",
+      "source": {
+        "name": "PHP 8 ChangeLog",
+        "url": "https://www.php.net/ChangeLog-8.php#8.4.29"
+      }
+    },
+    {
+      "affects": [
+        {
+          "ref": "pkg:generic/composer@2.11.4"
+        }
+      ],
+      "analysis": {
+        "detail": "The pinned Composer 2.11.4 release contains the upstream fix for untrusted-project code execution.",
+        "state": "resolved_with_pedigree"
+      },
+      "id": "GHSA-9hpw-685q-356f",
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "high"
+        }
+      ],
+      "recommendation": "Remain on Composer 2.11.4 or a later security release.",
+      "source": {
+        "name": "Composer Security Advisory",
+        "url": "https://github.com/composer/composer/security/advisories/GHSA-9hpw-685q-356f"
       }
     }
   ]

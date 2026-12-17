@@ -272,8 +272,8 @@ _enforce_php_security_baseline() {
     local security_ini="${config_dir}/php.d/99-lnmp-security.ini"
     mkdir -p "${config_dir}/php.d"
     cat > "$security_ini" <<'EOF'
-; Defense in depth for session upload handling. PHP 8.4.28 contains the complete
-; CVE-2026-115560 fix, but LNMP does not enable upload-progress state by default.
+; Defense in depth for session upload handling. Supported PHP targets contain
+; the complete CVE-2026-115560 fix, but upload-progress remains disabled.
 session.upload_progress.enabled=0
 
 ; Keep function arguments, including credentials and tokens, out of production
