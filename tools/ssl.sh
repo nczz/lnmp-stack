@@ -173,10 +173,19 @@ _require_option_arg() {
 }
 
 
+_disable_acme_auto_upgrade() {
+    _secure_acme_state
+    "$ACME_BIN" --home "$ACME_HOME" --list --auto-upgrade 0 >/dev/null \
+        || die_code "$EX_UNAVAILABLE" \
+            "Failed to disable unpinned acme.sh auto-upgrades."
+    _secure_acme_state
+}
+
+
 _ensure_acme() {
     local force="${2:-n}"
     if [[ -s "$ACME_BIN" && "$force" != 'y' ]]; then
-        _secure_acme_state
+        _disable_acme_auto_upgrade
         return 0
     fi
 
@@ -205,7 +214,8 @@ _ensure_acme() {
     # Use Let's Encrypt as default CA. Updates are performed explicitly through
     # `lnmp upgrade apply acme`, never by an unpinned upstream auto-update.
     "$ACME_BIN" --home "$ACME_HOME" --set-default-ca --server letsencrypt \
-        || die_code "$EX_UNAVAILABLE" "Failed to configure acme.sh default CA."
+        --auto-upgrade 0 \
+        || die_code "$EX_UNAVAILABLE" "Failed to configure acme.sh client policy."
 
     # Ensure cron job for auto-renewal.
     if ! crontab -l 2>/dev/null | grep -q 'acme.sh'; then

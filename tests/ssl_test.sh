@@ -55,14 +55,20 @@ set -euo pipefail
 
 is_dns=n
 dns_provider=''
+auto_upgrade=''
 previous=''
 for arg in "$@"; do
     if [[ "$previous" = '--dns' ]]; then
         dns_provider="$arg"
+    elif [[ "$previous" = '--auto-upgrade' ]]; then
+        auto_upgrade="$arg"
     fi
     [[ "$arg" = '--dns' ]] && is_dns=y
     previous="$arg"
 done
+if [[ -n "$auto_upgrade" ]]; then
+    printf 'AUTO_UPGRADE=%q\n' "$auto_upgrade" >> "$ACME_HOME/account.conf"
+fi
 
 case " $* " in
     *' --issue '*)
@@ -77,7 +83,7 @@ case " $* " in
             printf '%s\n' "$dns_provider" > "$DNS_AUTH_MARKER"
         fi
         mkdir -p "$ACME_HOME/example.com_ecc"
-        printf 'SAVED_TEST=value\n' > "$ACME_HOME/account.conf"
+        printf 'SAVED_TEST=value\n' >> "$ACME_HOME/account.conf"
         printf 'Le_Domain=example.com\n' > "$ACME_HOME/example.com_ecc/example.com.conf"
         chmod 0644 "$ACME_HOME/account.conf" "$ACME_HOME/example.com_ecc/example.com.conf"
         exit "${FAKE_ACME_ISSUE_RC:-0}"
@@ -120,6 +126,7 @@ exit 0
 EOF
 chmod +x "$ACME_HOME/acme.sh" "$SYSTEMCTL_BIN" "$NGINX_BIN"
 export ACME_CALL_LOG DNS_AUTH_MARKER SYSTEMCTL_CALL_LOG
+printf 'AUTO_UPGRADE=1\n' > "$ACME_HOME/account.conf"
 
 run_ssl() {
     env LNMP_ASSUME_YES=1 \
@@ -148,6 +155,8 @@ fi
     || fail 'DNS-01 certificate files were not installed'
 assert_eq 700 "$(file_mode "$ACME_HOME")" 'ACME home permissions'
 assert_eq 600 "$(file_mode "$ACME_HOME/account.conf")" 'ACME account permissions'
+assert_eq 0 "$(sed -n 's/^AUTO_UPGRADE=//p' "$ACME_HOME/account.conf" | tail -n 1)" \
+    'ACME upstream auto-upgrade policy'
 assert_eq 600 "$(file_mode "$ACME_HOME/example.com_ecc/example.com.conf")" \
     'ACME domain permissions'
 if grep -Fq 'test-cloudflare-token' "$DNS_OUTPUT"; then
@@ -772,17 +781,24 @@ rm -f "$MIXED_CONF"
     cat > "${TEST_TMP}/acme-bootstrap/stage/acme.sh-${ACME_SH_VER}/acme.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+home=''
+auto_upgrade=''
+previous=''
+for arg in "$@"; do
+    if [[ "$previous" = '--home' ]]; then
+        home="$arg"
+    elif [[ "$previous" = '--auto-upgrade' ]]; then
+        auto_upgrade="$arg"
+    fi
+    previous="$arg"
+done
 if [[ " $* " = *" --install "* ]]; then
-    home=''
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --home) home="$2"; shift 2 ;;
-            *) shift ;;
-        esac
-    done
     mkdir -p "$home"
     cp "$0" "$home/acme.sh"
     chmod 0700 "$home/acme.sh"
+fi
+if [[ -n "$auto_upgrade" ]]; then
+    printf 'AUTO_UPGRADE=%q\n' "$auto_upgrade" >> "$home/account.conf"
 fi
 EOF
     chmod +x "${TEST_TMP}/acme-bootstrap/stage/acme.sh-${ACME_SH_VER}/acme.sh"
@@ -799,5 +815,7 @@ EOF
     [[ -x "$ACME_BIN" ]] || fail 'dedicated-cache acme.sh bootstrap failed'
     grep -Fqx "ACME_SH=${ACME_SH_VER}" "$LNMP_VERSION_STATE" \
         || fail 'acme.sh bootstrap did not record the installed version'
+    grep -Fqx 'AUTO_UPGRADE=0' "$ACME_HOME/account.conf" \
+        || fail 'acme.sh bootstrap did not disable upstream auto-upgrades'
 )
 printf 'ssl_test: PASS\n'

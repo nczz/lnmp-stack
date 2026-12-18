@@ -27,6 +27,17 @@ the generated SBOM. Memcached 1.6.47 and acme.sh 3.1.8 are pinned to their
 security-hardened upstream releases. These findings remain version-scoped;
 future advisories require a new review and release.
 
+The operator-tool assessment is intentionally asymmetric. acme.sh 3.1.8 is the
+latest immutable upstream tag; an observed 3.1.9 client is an untagged moving
+snapshot and is preserved as `AHEAD`, not adopted as a release or downgraded.
+Managed clients have upstream auto-upgrade disabled so only verified repository
+artifacts change the executable. WP-CLI 3.0.1 is the pinned fresh-install
+target, while 2.x to 3.x remains `REVIEW`: upstream issue
+[wp-cli/wp-cli#6520](https://github.com/wp-cli/wp-cli/issues/6520) confirms an
+unresolved 3.0.1 autoloader regression for sites that load older WP-CLI or
+Mustache dependencies. Existing workloads require candidate smoke evidence;
+absence of that evidence blocks the major transition.
+
 ## Reporting a vulnerability
 
 Do not open a public issue for an undisclosed vulnerability. Use GitHub's private vulnerability reporting for `nczz/lnmp-stack` and include affected versions, prerequisites, reproduction steps, and impact. Do not include production credentials or customer data.

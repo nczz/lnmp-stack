@@ -69,6 +69,19 @@ truth for direct artifacts and extension pins. `SBOM.cdx.json` is generated
 from those pins, validates artifact URLs and SHA-256 values, and records
 reviewed direct-component advisory findings.
 
+acme.sh 3.1.8 is the latest immutable upstream tag in this baseline. A client
+reporting 3.1.9 may be running an untagged upstream `master` snapshot; it is
+classified as `AHEAD` and is not downgraded automatically. LNMP disables
+acme.sh's own auto-upgrade switch and retains the repository-pinned renewal
+path, preventing formal release pins from drifting to moving upstream code.
+
+WP-CLI 3.0.1 remains the pinned fresh-install target, but 2.x to 3.x is an
+explicit `REVIEW` transition. Besides the documented 3.0 breaking changes,
+[wp-cli/wp-cli#6520](https://github.com/wp-cli/wp-cli/issues/6520) confirms an
+unresolved site-autoloader regression in 3.0.1. Existing 2.12 installations
+must remain unchanged unless candidate commands pass against every managed
+WordPress workload; an unproved or failing workload blocks the transition.
+
 Redis' official version matrix identifies OSS/CE 8.6.3 and the corresponding
 maintained release lines as fixes for CVE-2026-25243, CVE-2026-23631, and
 CVE-2026-23479. The pinned Redis 8.12.2 security release is therefore recorded

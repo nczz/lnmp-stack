@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.48 — 2026-12-18
+
+### Deterministic Operator Tools
+
+- Disable acme.sh's upstream auto-upgrade setting during bootstrap and every
+  managed client use, retaining the immutable 3.1.8 formal-release pin while
+  preserving newer untagged clients as `AHEAD` instead of downgrading them.
+- Document why WP-CLI 2.12 to 3.0.1 remains an explicit review transition:
+  upstream-confirmed site autoloader regressions still break affected workloads,
+  so fleet rollout requires workload-specific candidate proof.
+- Cover existing-client reconciliation and fresh-client bootstrap of the acme.sh
+  auto-upgrade policy.
+
 ## v1.7.47 — 2026-12-18
 
 ### PHP-Dependent Service Continuity
