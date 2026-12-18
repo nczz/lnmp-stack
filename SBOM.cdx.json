@@ -522,17 +522,17 @@
       "version": "2.1-20261117"
     },
     {
-      "bom-ref": "pkg:generic/lua-nginx-module@0.10.32rc8",
+      "bom-ref": "pkg:generic/lua-nginx-module@0.10.29",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://github.com/openresty/lua-nginx-module/archive/refs/tags/v0.10.32rc8.tar.gz"
+          "url": "https://github.com/openresty/lua-nginx-module/archive/refs/tags/v0.10.29.tar.gz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "9ff1b6383ac72a6eb528baf7819164c8d5f93e74d98c1354a893b51fb6354be3"
+          "content": "ca2c2122b909529bf9d1a89e9a5763835a2bd2629def8cb279c550f638f0a78f"
         }
       ],
       "name": "lua-nginx-module",
@@ -542,23 +542,23 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/lua-nginx-module@0.10.32rc8",
+      "purl": "pkg:generic/lua-nginx-module@0.10.29",
       "scope": "optional",
       "type": "library",
-      "version": "0.10.32rc8"
+      "version": "0.10.29"
     },
     {
-      "bom-ref": "pkg:generic/lua-resty-core@0.1.35rc3",
+      "bom-ref": "pkg:generic/lua-resty-core@0.1.32",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://github.com/openresty/lua-resty-core/archive/refs/tags/v0.1.35rc3.tar.gz"
+          "url": "https://github.com/openresty/lua-resty-core/archive/refs/tags/v0.1.32.tar.gz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "1f0ee96bd3a36786ab9b5f4b2d20a64708f411794577f7f742b83e3a1c7e2353"
+          "content": "da0d3f052ac2d0d181cd560e5bbf04a571636be41882a84af9e557cbe88a5104"
         }
       ],
       "name": "lua-resty-core",
@@ -568,10 +568,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/lua-resty-core@0.1.35rc3",
+      "purl": "pkg:generic/lua-resty-core@0.1.32",
       "scope": "optional",
       "type": "library",
-      "version": "0.1.35rc3"
+      "version": "0.1.32"
     },
     {
       "bom-ref": "pkg:generic/lua-resty-lrucache@0.15",
@@ -652,17 +652,17 @@
       "version": "2.11.4"
     },
     {
-      "bom-ref": "pkg:generic/wp-cli@3.0.1",
+      "bom-ref": "pkg:generic/wp-cli@2.12.0",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar"
+          "url": "https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161"
+          "content": "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c"
         }
       ],
       "name": "wp-cli",
@@ -672,10 +672,10 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:generic/wp-cli@3.0.1",
+      "purl": "pkg:generic/wp-cli@2.12.0",
       "scope": "optional",
       "type": "application",
-      "version": "3.0.1"
+      "version": "2.12.0"
     },
     {
       "bom-ref": "pkg:generic/docker-install@8ad27bd3ac871feabe62f1d926c4067800c1732f",

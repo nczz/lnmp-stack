@@ -544,6 +544,11 @@ assert_eq MISSING "$(_upgrade_version_status '' 1.0.0)" 'missing version'
 assert_eq CURRENT "$(_upgrade_version_status 1.0.0 1.0.0)" 'current version'
 assert_eq OUTDATED "$(_upgrade_version_status 1.0.0 1.0.1)" 'patch upgrade'
 assert_eq AHEAD "$(_upgrade_version_status 1.1.0 1.0.9)" 'downgrade refusal'
+assert_eq 2.12.0 "$WP_CLI_VER" 'WP-CLI stable compatible target'
+assert_eq CURRENT "$(_upgrade_version_status 2.12.0 "$WP_CLI_VER")" \
+    'WP-CLI 2.12 remains current'
+assert_eq AHEAD "$(_upgrade_version_status 3.0.1 "$WP_CLI_VER")" \
+    'WP-CLI 3.0.1 is preserved instead of downgraded'
 assert_eq 8.4 "$(_upgrade_version_series 8.4.29)" 'PHP release series'
 assert_eq 11.4 "$(_upgrade_version_series 11.4.13-MariaDB)" 'MariaDB release series'
 

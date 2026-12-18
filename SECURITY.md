@@ -2,7 +2,7 @@
 
 ## Supported release line
 
-Only the latest published release receives security fixes. Release-series changes for Nginx, PHP, MariaDB/MySQL, or Redis, plus WP-CLI major-version changes, remain explicit `REVIEW` operations; patch updates never cross those boundaries automatically.
+Only the latest compatible stable release receives security fixes. Prerelease, preview, experimental, moving-branch, and unclear release artifacts are not eligible for publication. Release-series changes for Nginx, PHP, MariaDB/MySQL, or Redis, plus WP-CLI major-version changes, remain explicit `REVIEW` operations; patch updates never cross those boundaries automatically.
 
 ## Dependency evidence and release gate
 
@@ -27,16 +27,16 @@ the generated SBOM. Memcached 1.6.47 and acme.sh 3.1.8 are pinned to their
 security-hardened upstream releases. These findings remain version-scoped;
 future advisories require a new review and release.
 
-The operator-tool assessment is intentionally asymmetric. acme.sh 3.1.8 is the
+The operator-tool assessment is intentionally fail-closed. acme.sh 3.1.8 is the
 latest immutable upstream tag; an observed 3.1.9 client is an untagged moving
 snapshot and is preserved as `AHEAD`, not adopted as a release or downgraded.
 Managed clients have upstream auto-upgrade disabled so only verified repository
-artifacts change the executable. WP-CLI 3.0.1 is the pinned fresh-install
-target, while 2.x to 3.x remains `REVIEW`: upstream issue
-[wp-cli/wp-cli#6520](https://github.com/wp-cli/wp-cli/issues/6520) confirms an
-unresolved 3.0.1 autoloader regression for sites that load older WP-CLI or
-Mustache dependencies. Existing workloads require candidate smoke evidence;
-absence of that evidence blocks the major transition.
+artifacts change the executable. WP-CLI 2.12.0 is the pinned stable compatible
+release. WP-CLI 3.0.1 is excluded from fresh installation and upgrades while
+upstream issue [wp-cli/wp-cli#6520](https://github.com/wp-cli/wp-cli/issues/6520)
+remains unresolved: its autoloader regression is reproducible for sites that
+load older WP-CLI or Mustache dependencies. A later stable target requires both
+an upstream fix and complete candidate workload evidence.
 
 ## Reporting a vulnerability
 

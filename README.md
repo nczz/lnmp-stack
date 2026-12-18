@@ -46,8 +46,8 @@ clear error instead of installing an incompatible binary.
 | Software | Version | Install Method |
 |----------|---------|----------------|
 | Nginx | 1.30.9 | Compile |
-| LuaJIT / lua-nginx-module | 2.1-20261117 / 0.10.32rc8 | OpenResty-tested pair for Lua-enabled Nginx (optional) |
-| lua-resty-core / lrucache | 0.1.35rc3 / 0.15 | OpenResty-tested Lua runtime libraries (optional) |
+| LuaJIT / lua-nginx-module | 2.1-20261117 / 0.10.29 | Latest mutually compatible stable Lua pair for Nginx (optional) |
+| lua-resty-core / lrucache | 0.1.32 / 0.15 | Stable Lua runtime libraries (optional) |
 | OpenSSL | 3.5.10 | Embedded in Nginx |
 | MariaDB | 11.4.14 LTS | Official binary (default) |
 | MySQL | 8.4.13.1 LTS | Official binary (not supported on Ubuntu 26.04) |
@@ -55,7 +55,7 @@ clear error instead of installing an incompatible binary.
 | Redis | 8.12.2 | Compile (optional; pinned security release) |
 | Memcached | 1.6.47 | Compile (optional) |
 | Composer | 2.11.4 | Verified PHAR |
-| WP-CLI | 3.0.1 | Verified PHAR |
+| WP-CLI | 2.12.0 | Verified stable PHAR |
 | acme.sh | 3.1.8 | Verified official tarball |
 | CrowdSec | 1.8.3 | Verified official x86_64 release (optional) |
 | CrowdSec Nginx bouncer | 1.2.6 | Verified Lua remediation component (optional) |
@@ -63,11 +63,16 @@ clear error instead of installing an incompatible binary.
 The direct-artifact security baseline was reviewed on **2026-12-18**. It pins
 Nginx 1.30.9, OpenSSL 3.5.10, PHP 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14,
 MariaDB 11.4.14, MySQL 8.4.13.1, Redis 8.12.2, Memcached 1.6.47,
-Composer 2.11.4, WP-CLI 3.0.1, acme.sh 3.1.8, CrowdSec 1.8.3, and the
+Composer 2.11.4, WP-CLI 2.12.0, acme.sh 3.1.8, CrowdSec 1.8.3, and the
 CrowdSec Nginx bouncer 1.2.6. `versions.conf` remains the complete source of
 truth for direct artifacts and extension pins. `SBOM.cdx.json` is generated
 from those pins, validates artifact URLs and SHA-256 values, and records
 reviewed direct-component advisory findings.
+
+Release pins must use a formal stable upstream tag or release. The release gate
+rejects prerelease version markers and moving branch, latest, or nightly URLs;
+an immutable upstream commit is accepted only when the upstream artifact has no
+versioned release channel.
 
 acme.sh 3.1.8 is the latest immutable upstream tag in this baseline. A client
 reporting 3.1.9 may be running an untagged upstream `master` snapshot; it is
@@ -75,12 +80,12 @@ classified as `AHEAD` and is not downgraded automatically. LNMP disables
 acme.sh's own auto-upgrade switch and retains the repository-pinned renewal
 path, preventing formal release pins from drifting to moving upstream code.
 
-WP-CLI 3.0.1 remains the pinned fresh-install target, but 2.x to 3.x is an
-explicit `REVIEW` transition. Besides the documented 3.0 breaking changes,
-[wp-cli/wp-cli#6520](https://github.com/wp-cli/wp-cli/issues/6520) confirms an
-unresolved site-autoloader regression in 3.0.1. Existing 2.12 installations
-must remain unchanged unless candidate commands pass against every managed
-WordPress workload; an unproved or failing workload blocks the transition.
+WP-CLI 2.12.0 is the pinned stable compatible release. WP-CLI 3.0.1 is not an
+installation or upgrade target while
+[wp-cli/wp-cli#6520](https://github.com/wp-cli/wp-cli/issues/6520) remains
+unresolved: its site-autoloader regression is reproducible against managed
+workloads. A future stable target requires upstream resolution plus
+candidate-command proof against every managed WordPress workload.
 
 Redis' official version matrix identifies OSS/CE 8.6.3 and the corresponding
 maintained release lines as fixes for CVE-2026-25243, CVE-2026-23631, and

@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.49 — 2026-12-18
+
+### Stable-Only Artifact Baseline
+
+- Return the WP-CLI installation and upgrade target to the latest compatible
+  stable 2.x release, 2.12.0, excluding 3.0.1 while its upstream-confirmed
+  site-autoloader regression remains unresolved.
+- Replace the lua-nginx-module 0.10.32rc8 and lua-resty-core 0.1.35rc3
+  prerelease pins with the mutually compatible stable 0.10.29 / 0.1.32 pair.
+- Fail the release gate when a direct version pin carries a prerelease marker
+  or an artifact URL follows a moving branch, latest alias, or nightly channel.
+
 ## v1.7.48 — 2026-12-18
 
 ### Deterministic Operator Tools

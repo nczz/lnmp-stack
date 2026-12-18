@@ -10,6 +10,43 @@ fail() {
     exit 1
 }
 
+mapfile -t version_pins < <(
+    bash -c '
+        source "$1"
+        for name in $(compgen -A variable); do
+            [[ "$name" = *_VER ]] || continue
+            printf "%s=%s\n" "$name" "${!name}"
+        done
+    ' _ "${REPO_DIR}/versions.conf"
+)
+for pin in "${version_pins[@]}"; do
+    name=${pin%%=*}
+    value=${pin#*=}
+    lower=${value,,}
+    [[ ! "$lower" =~ (alpha|beta|preview|snapshot|nightly|dev|rc([0-9._-]|$)) ]] \
+        || fail "${name} is not a stable release: ${value}"
+done
+
+mapfile -t artifact_urls < <(
+    bash -c '
+        source "$1"
+        for name in $(compgen -A variable); do
+            [[ "$name" = *_URL ]] || continue
+            printf "%s=%s\n" "$name" "${!name}"
+        done
+    ' _ "${REPO_DIR}/versions.conf"
+)
+for pin in "${artifact_urls[@]}"; do
+    name=${pin%%=*}
+    value=${pin#*=}
+    lower=${value,,}
+    case "$lower" in
+        */master/*|*/main/*|*/latest/*|*/nightly/*)
+            fail "${name} uses a moving artifact URL: ${value}"
+            ;;
+    esac
+done
+
 cat > "${TEST_TMP}/safe.json" <<'EOF'
 {
   "metadata": {"component": {"version": "v9.9.9"}},
