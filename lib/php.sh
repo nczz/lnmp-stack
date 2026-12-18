@@ -284,10 +284,15 @@ EOF
 }
 
 _enforce_php_security_baseline() {
-    local config_dir="${PHP_CONFIG_DEST_DIR:-/usr/local/php/etc}"
     local php_bin="${PHP_CONFIG_PHP_BIN:-/usr/local/php/bin/php}"
-    local security_ini="${config_dir}/php.d/99-lnmp-security.ini"
-    mkdir -p "${config_dir}/php.d"
+    local scan_dir="${PHP_CONFIG_SCAN_DIR:-}" security_ini
+    if [[ -z "$scan_dir" ]]; then
+        scan_dir=$("$php_bin" -r 'echo PHP_CONFIG_FILE_SCAN_DIR;' 2>/dev/null) \
+            || die "Cannot determine the effective PHP scan directory."
+    fi
+    [[ "$scan_dir" = /* ]] || die "PHP scan directory must be absolute."
+    security_ini="${scan_dir}/99-lnmp-security.ini"
+    mkdir -p "$scan_dir"
     cat > "$security_ini" <<'EOF'
 ; Defense in depth for session upload handling. Supported PHP targets contain
 ; the complete CVE-2026-115560 fix, but upload-progress remains disabled.
@@ -297,6 +302,7 @@ session.upload_progress.enabled=0
 ; exception traces. Exception messages and call locations remain available.
 zend.exception_ignore_args=On
 EOF
+    chmod 0644 "$security_ini"
     if ! "$php_bin" -r \
         'exit(ini_get("session.upload_progress.enabled") === "0" && ini_get("zend.exception_ignore_args") === "1" ? 0 : 1);'; then
         die "PHP security baseline verification failed."

@@ -120,9 +120,9 @@ grep -Fqx 'session.upload_progress.enabled=0' "$PHP_SECURITY_INI" \
     && grep -Fqx 'zend.exception_ignore_args=On' "$PHP_SECURITY_INI"
 EOF
 chmod +x "$FAKE_PHP"
-PHP_CONFIG_DEST_DIR="${TEST_TMP}/php-etc"
+PHP_CONFIG_SCAN_DIR="${TEST_TMP}/php-conf.d"
 PHP_CONFIG_PHP_BIN="$FAKE_PHP"
-PHP_SECURITY_INI="${PHP_CONFIG_DEST_DIR}/php.d/99-lnmp-security.ini"
+PHP_SECURITY_INI="${PHP_CONFIG_SCAN_DIR}/99-lnmp-security.ini"
 export PHP_SECURITY_INI
 _enforce_php_security_baseline
 assert_line 'zend.exception_ignore_args=On' "$PHP_SECURITY_INI" 'exception argument redaction'

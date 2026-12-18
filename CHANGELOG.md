@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.52 — 2026-12-19
+
+### Effective PHP Security Baseline
+
+- Install the managed PHP security overlay in the runtime's effective scan
+  directory instead of an inactive configuration subdirectory.
+- Apply and verify session upload-progress disabling and exception-argument
+  privacy during PHP upgrades, including PHP-FPM reload validation and the
+  existing atomic rollback path.
+- Add transactional `lnmp security php-baseline` reconciliation for existing
+  patched runtimes; the prior privacy command remains an equivalent name.
+
 ## v1.7.51 — 2026-12-19
 
 ### Legacy cgroup-v1 Ownership

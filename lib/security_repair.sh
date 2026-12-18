@@ -897,12 +897,13 @@ security_service_logs() {
     _repair_service_logs
 }
 
-_php_exception_privacy_enabled() {
+_php_security_baseline_enabled() {
     local php_bin="$1" php_fpm_bin="$2"
 
     # shellcheck disable=SC2016
     "$php_bin" -r '
-        if (ini_get("zend.exception_ignore_args") !== "1") {
+        if (ini_get("session.upload_progress.enabled") !== "0"
+            || ini_get("zend.exception_ignore_args") !== "1") {
             exit(1);
         }
         try {
@@ -919,12 +920,14 @@ _php_exception_privacy_enabled() {
     ' >/dev/null 2>&1 \
         && "$php_fpm_bin" -i 2>/dev/null \
             | awk -F ' => ' '
-                $1 == "zend.exception_ignore_args" && $2 == "On" { enabled = 1 }
-                END { exit enabled ? 0 : 1 }
+                $1 == "session.upload_progress.enabled" \
+                    && (tolower($2) == "off" || $2 == "0") { upload = 1 }
+                $1 == "zend.exception_ignore_args" && $2 == "On" { privacy = 1 }
+                END { exit upload && privacy ? 0 : 1 }
             '
 }
 
-_restore_php_exception_privacy() {
+_restore_php_security_baseline() {
     local target="$1" backup_file="$2" backup_dir="$3"
     local systemctl_bin="$4" php_fpm_service="$5"
 
@@ -936,14 +939,13 @@ _restore_php_exception_privacy() {
     "$systemctl_bin" reload "$php_fpm_service" >/dev/null 2>&1 || true
     printf 'rolled-back\n' > "${backup_dir}/status"
     chmod 0600 "${backup_dir}/status"
-    printf 'PHP exception privacy change rolled back. Backup: %s\n' "$backup_dir" >&2
+    printf 'PHP security baseline change rolled back. Backup: %s\n' "$backup_dir" >&2
 }
 
-_repair_php_exception_privacy() {
-    local config_dir="${LNMP_PHP_CONFIG_DIR:-/usr/local/php/etc}"
-    local target="${LNMP_PHP_SECURITY_INI:-${config_dir}/php.d/99-lnmp-security.ini}"
+_repair_php_security_baseline() {
     local php_bin="${LNMP_PHP_BIN:-/usr/local/php/bin/php}"
     local php_fpm_bin="${LNMP_PHP_FPM_BIN:-/usr/local/php/sbin/php-fpm}"
+    local target="${LNMP_PHP_SECURITY_INI:-}" scan_dir
     local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
     local php_fpm_service="${LNMP_PHP_FPM_SERVICE:-php-fpm}"
     local backup_root="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
@@ -955,6 +957,17 @@ _repair_php_exception_privacy() {
         printf 'PHP CLI or PHP-FPM binary is unavailable.\n' >&2
         return "$EX_UNAVAILABLE"
     }
+    if [[ -z "$target" ]]; then
+        scan_dir=$("$php_bin" -r 'echo PHP_CONFIG_FILE_SCAN_DIR;' 2>/dev/null) || {
+            printf 'Cannot determine the effective PHP scan directory.\n' >&2
+            return "$EX_UNAVAILABLE"
+        }
+        [[ "$scan_dir" = /* ]] || {
+            printf 'PHP scan directory must be absolute.\n' >&2
+            return "$EX_UNAVAILABLE"
+        }
+        target="${scan_dir}/99-lnmp-security.ini"
+    fi
     [[ -d "$(dirname "$target")" && ! -L "$(dirname "$target")" ]] || {
         printf 'PHP scan directory is unavailable: %s\n' "$(dirname "$target")" >&2
         return "$EX_UNAVAILABLE"
@@ -974,8 +987,8 @@ _repair_php_exception_privacy() {
         return 1
     }
 
-    if _php_exception_privacy_enabled "$php_bin" "$php_fpm_bin"; then
-        printf 'PHP exception argument privacy is already current.\n'
+    if _php_security_baseline_enabled "$php_bin" "$php_fpm_bin"; then
+        printf 'PHP security baseline is already current.\n'
         return 0
     fi
 
@@ -984,7 +997,8 @@ _repair_php_exception_privacy() {
     temp=$(mktemp "$(dirname "$target")/.99-lnmp-security.XXXXXX") || return 1
     if [[ -f "$target" ]]; then
         awk '
-            !/^[[:space:]]*zend\.exception_ignore_args[[:space:]]*=/
+            !/^[[:space:]]*session\.upload_progress\.enabled[[:space:]]*=/ \
+                && !/^[[:space:]]*zend\.exception_ignore_args[[:space:]]*=/
         ' "$target" > "$temp" || {
             rm -f -- "$temp"
             return 1
@@ -994,6 +1008,10 @@ _repair_php_exception_privacy() {
         printf '\n' >> "$temp"
     fi
     cat >> "$temp" <<'EOF'
+; Defense in depth for session upload handling. Supported PHP targets contain
+; the complete CVE-2026-115560 fix, but upload-progress remains disabled.
+session.upload_progress.enabled=0
+
 ; Keep function arguments, including credentials and tokens, out of production
 ; exception traces. Exception messages and call locations remain available.
 zend.exception_ignore_args=On
@@ -1003,7 +1021,7 @@ EOF
         rm -f -- "$temp"
         return 1
     }
-    backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-php-exception-privacy-XXXXXX") \
+    backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-php-security-baseline-XXXXXX") \
         || {
             rm -f -- "$temp"
             return 1
@@ -1021,7 +1039,7 @@ EOF
 
     if ! install -o "$target_uid" -g "$target_gid" -m 0644 "$temp" "$target"; then
         rm -f -- "$temp"
-        _restore_php_exception_privacy "$target" "$backup_file" "$backup_dir" \
+        _restore_php_security_baseline "$target" "$backup_file" "$backup_dir" \
             "$systemctl_bin" "$php_fpm_service"
         return 1
     fi
@@ -1030,22 +1048,26 @@ EOF
     if "$php_fpm_bin" -t >/dev/null 2>&1 \
             && "$systemctl_bin" reload "$php_fpm_service" \
             && "$systemctl_bin" is-active --quiet "$php_fpm_service" \
-            && _php_exception_privacy_enabled "$php_bin" "$php_fpm_bin"; then
+            && _php_security_baseline_enabled "$php_bin" "$php_fpm_bin"; then
         printf 'completed\n' > "${backup_dir}/status"
         chmod 0600 "${backup_dir}/status"
-        printf 'PHP exception argument privacy enabled.\n'
+        printf 'PHP security baseline enabled.\n'
         printf 'Backup: %s\n' "$backup_dir"
         return 0
     fi
 
-    _restore_php_exception_privacy "$target" "$backup_file" "$backup_dir" \
+    _restore_php_security_baseline "$target" "$backup_file" "$backup_dir" \
         "$systemctl_bin" "$php_fpm_service"
     return 1
 }
 
-security_php_exception_privacy() {
+security_php_baseline() {
     check_root
-    _repair_php_exception_privacy
+    _repair_php_security_baseline
+}
+
+security_php_exception_privacy() {
+    security_php_baseline
 }
 
 _rewrite_wordpress_hardening_file() {

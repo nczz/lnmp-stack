@@ -21,7 +21,7 @@ source "${LNMP_DIR}/lib/vhost_security.sh"
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp security {fail2ban|php-script-guard|wordpress-hardening|unknown-host|service-logs|php-exception-privacy|vhost-modes}
+  lnmp security {fail2ban|php-script-guard|wordpress-hardening|unknown-host|service-logs|php-baseline|php-exception-privacy|vhost-modes}
 
 Commands:
   fail2ban          Install or reconcile managed SSH/Nginx jails. Optional:
@@ -35,9 +35,11 @@ Commands:
                     catch-alls, creating the default TLS certificate if absent.
   service-logs      Restrict active service logs and install daily 365-day
                     rotation, replacing only single-purpose overlapping policy.
+  php-baseline      Disable session upload progress and hide function arguments
+                    in production exception traces, then validate and reload
+                    PHP-FPM transactionally.
   php-exception-privacy
-                    Hide function arguments in production exception traces,
-                    then validate and reload PHP-FPM transactionally.
+                    Compatibility name for php-baseline.
   vhost-modes       Install the shared per-vhost policy selector without
                     replacing existing vhost files.
 
@@ -47,8 +49,8 @@ successful complete configuration test and restore originals after failure.
 The WordPress repair also waits for a stable worker handoff and rolls back
 after interruption.
 Service-log repair preserves file contents and operator policies that manage
-anything outside /home/wwwlogs. PHP privacy repair changes only the managed
-security overlay and restores it if PHP-FPM validation or reload fails.
+anything outside /home/wwwlogs. PHP baseline repair changes only the effective
+managed security overlay and restores it if validation or reload fails.
 Vhost-mode repair adds one stable HTTP-level include and preserves all
 operator-owned vhosts. New sites default to managed protection; use
 `lnmp vhost security <domain> --mode unmanaged` for an explicit opt-out.
@@ -117,6 +119,14 @@ case "${1:-}" in
         esac
         reject_extra_args 'lnmp security service-logs' "$@"
         security_service_logs
+        ;;
+    php-baseline)
+        shift
+        case "${1:-}" in
+            --help|-h|help) echo 'Usage: lnmp security php-baseline'; exit 0 ;;
+        esac
+        reject_extra_args 'lnmp security php-baseline' "$@"
+        security_php_baseline
         ;;
     php-exception-privacy)
         shift

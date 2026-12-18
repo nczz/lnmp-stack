@@ -32,16 +32,20 @@ chmod 0600 "$SECURITY_INI"
 
 cat > "${FAKE_BIN}/php" <<'EOF'
 #!/usr/bin/env bash
-grep -Fqx 'zend.exception_ignore_args=On' "$LNMP_PHP_SECURITY_INI"
+grep -Fqx 'session.upload_progress.enabled=0' "$LNMP_PHP_SECURITY_INI" \
+    && grep -Fqx 'zend.exception_ignore_args=On' "$LNMP_PHP_SECURITY_INI"
 EOF
 cat > "${FAKE_BIN}/php-fpm" <<'EOF'
 #!/usr/bin/env bash
 case "${1:-}" in
     -t) exit 0 ;;
     -i)
-        if grep -Fqx 'zend.exception_ignore_args=On' "$LNMP_PHP_SECURITY_INI"; then
+        if grep -Fqx 'session.upload_progress.enabled=0' "$LNMP_PHP_SECURITY_INI" \
+                && grep -Fqx 'zend.exception_ignore_args=On' "$LNMP_PHP_SECURITY_INI"; then
+            echo 'session.upload_progress.enabled => Off => Off'
             echo 'zend.exception_ignore_args => On => On'
         else
+            echo 'session.upload_progress.enabled => On => On'
             echo 'zend.exception_ignore_args => Off => Off'
         fi
         ;;
@@ -77,7 +81,7 @@ TEST_GID="$(id -g)"
 export LNMP_PHP_SECURITY_OWNER="$TEST_UID"
 export LNMP_PHP_SECURITY_GROUP="$TEST_GID"
 
-_repair_php_exception_privacy > "${TEST_TMP}/first.out"
+_repair_php_security_baseline > "${TEST_TMP}/first.out"
 grep -Fqx 'session.upload_progress.enabled=0' "$SECURITY_INI" \
     || fail 'existing managed security setting was not preserved'
 [[ "$(grep -Fxc 'zend.exception_ignore_args=On' "$SECURITY_INI")" = 1 ]] \
@@ -92,7 +96,7 @@ cmp -s "${BACKUP_DIR}/99-lnmp-security.ini" <(printf '%s\n' \
     '; Existing managed session protection' 'session.upload_progress.enabled=0') \
     || fail 'original security overlay was not backed up'
 
-_repair_php_exception_privacy > "${TEST_TMP}/second.out"
+_repair_php_security_baseline > "${TEST_TMP}/second.out"
 grep -Fq 'already current' "${TEST_TMP}/second.out" || fail 'idempotent status missing'
 [[ "$(wc -l < "$FAKE_SYSTEMCTL_LOG" | tr -d ' ')" = 1 ]] \
     || fail 'idempotent run reloaded PHP-FPM'
@@ -103,8 +107,8 @@ cp "${TEST_TMP}/security-off.ini" "$SECURITY_INI"
 cp "$SECURITY_INI" "${TEST_TMP}/rollback.before"
 export FAKE_RELOAD_FAIL_ONCE="${TEST_TMP}/fail-reload"
 : > "$FAKE_RELOAD_FAIL_ONCE"
-if _repair_php_exception_privacy > "${TEST_TMP}/rollback.out" 2> "${TEST_TMP}/rollback.err"; then
-    fail 'failed PHP-FPM reload did not fail the repair'
+if _repair_php_security_baseline > "${TEST_TMP}/rollback.out" 2> "${TEST_TMP}/rollback.err"; then
+    fail 'failed PHP-FPM reload did not fail the baseline repair'
 fi
 cmp -s "${TEST_TMP}/rollback.before" "$SECURITY_INI" \
     || fail 'failed repair did not restore the security overlay'

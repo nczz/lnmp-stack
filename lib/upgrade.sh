@@ -261,6 +261,17 @@ _upgrade_php_security_hardened() {
         >/dev/null 2>&1
 }
 
+_upgrade_php_fpm_security_hardened() {
+    [[ -x /usr/local/php/sbin/php-fpm ]] || return 1
+    /usr/local/php/sbin/php-fpm -i 2>/dev/null \
+        | awk -F ' => ' '
+            $1 == "session.upload_progress.enabled" \
+                && (tolower($2) == "off" || $2 == "0") { upload = 1 }
+            $1 == "zend.exception_ignore_args" && tolower($2) == "on" { privacy = 1 }
+            END { exit upload && privacy ? 0 : 1 }
+        '
+}
+
 _upgrade_generated_phpinfo_absent() {
     local phpinfo="${Default_Website_Dir:-/home/wwwroot/default}/phpinfo.php"
     ! { [[ -f "$phpinfo" ]] \
@@ -1948,7 +1959,17 @@ _upgrade_php() {
             && [[ -s "$after_modules" ]] \
             && _upgrade_php_modules_preserved "$before_modules" "$after_modules" \
             && /usr/local/php/sbin/php-fpm -t -y "${PHP_INI_ROOT}/php-fpm.conf" \
-            && _upgrade_php_process_owned /usr/local/php/sbin/php-fpm; then
+            && _upgrade_php_process_owned /usr/local/php/sbin/php-fpm \
+            && (PHP_CONFIG_SCAN_DIR="$PHP_INI_SCAN_DIR" \
+                PHP_CONFIG_PHP_BIN=/usr/local/php/bin/php \
+                _enforce_php_security_baseline) \
+            && _upgrade_write_config_diff "$scan_snapshot" "$PHP_INI_SCAN_DIR" \
+                "${backup_root}/php-security-overlay.diff" \
+            && /usr/local/php/sbin/php-fpm -t -y "${PHP_INI_ROOT}/php-fpm.conf" \
+            && systemctl reload php-fpm \
+            && systemctl is-active --quiet php-fpm \
+            && _upgrade_php_security_hardened \
+            && _upgrade_php_fpm_security_hardened; then
             PHP_DEPLOY_PREVIOUS=$(cat "$deploy_state" 2>/dev/null || true)
             rm -rf -- "${PHP_DEPLOY_PREVIOUS:-}"
             rm -f -- "$deploy_state"

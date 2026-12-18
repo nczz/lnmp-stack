@@ -262,22 +262,23 @@ assets stops the migration before files change.
 PHP 8.4 moved IMAP out of PHP core and into PECL. Prefer
 `PHP_Extensions_Install='redis imagick apcu imap'`; existing
 `Enable_PHP_Imap='y'` overrides are treated as a compatibility alias and queue
-the same PECL extension during full installs. For fresh installs, LNMP enforces
-`session.upload_progress.enabled=0` and `zend.exception_ignore_args=On` in
+the same PECL extension during full installs. Fresh installs and PHP upgrades
+enforce `session.upload_progress.enabled=0` and
+`zend.exception_ignore_args=On` in the effective PHP scan directory's
 `99-lnmp-security.ini`, preventing function arguments such as credentials and
 tokens from entering production exception traces.
 
-Existing installations can enable only the exception-argument privacy setting
-without replacing `php.ini` or compatibility overlays:
+Existing installations can reconcile both settings without replacing
+`php.ini` or compatibility overlays:
 
 ```bash
-lnmp --yes security php-exception-privacy
+lnmp --yes security php-baseline
 ```
 
-The repair updates the project-managed security overlay, validates both CLI
-trace redaction and PHP-FPM's effective setting, reloads PHP-FPM only after a
-successful native configuration test, and restores the prior overlay on
-failure.
+The repair updates only the project-managed security overlay, validates both
+CLI and PHP-FPM effective settings, reloads PHP-FPM only after a successful
+native configuration test, and restores the prior overlay on failure.
+`php-exception-privacy` remains an equivalent command name.
 
 Fresh installs keep CLI `disable_functions` empty, set `enable_dl=Off`, and
 apply `PHP_FPM_DISABLE_FUNCTIONS` only to the `[www]` pool through
