@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.51 — 2026-12-19
+
+### Legacy cgroup-v1 Ownership
+
+- Verify official LNMP forking-service daemons through systemd's cgroup-v1
+  hierarchy when the unified cgroup-v2 path is unavailable, retaining the same
+  exact-binary and single-process requirements.
+
 ## v1.7.50 — 2026-12-19
 
 ### Legacy LNMP Adoption Safety

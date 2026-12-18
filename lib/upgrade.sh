@@ -671,6 +671,9 @@ _upgrade_forking_service_process_owned() {
     control_group=$(systemctl show "$service" -p ControlGroup --value 2>/dev/null || true)
     [[ "$control_group" = /* && "$control_group" != *..* ]] || return 1
     procs="${cgroup_root}${control_group}/cgroup.procs"
+    if [[ ! -r "$procs" ]]; then
+        procs="${cgroup_root}/systemd${control_group}/cgroup.procs"
+    fi
     [[ -r "$procs" ]] || return 1
     while IFS= read -r pid; do
         [[ "$pid" =~ ^[1-9][0-9]*$ && -r "${proc_root}/${pid}/exe" ]] || continue

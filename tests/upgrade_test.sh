@@ -661,6 +661,12 @@ systemctl() {
 }
 _upgrade_service_owned mysql "$SYSTEMD_EXPECTED" \
     || fail 'forking service must accept one expected daemon in its systemd cgroup'
+rm -f "${SYSTEMD_CGROUP_ROOT}/system.slice/mysql.service/cgroup.procs"
+mkdir -p "${SYSTEMD_CGROUP_ROOT}/systemd/system.slice/mysql.service"
+printf '2100\n2200\n' \
+    > "${SYSTEMD_CGROUP_ROOT}/systemd/system.slice/mysql.service/cgroup.procs"
+_upgrade_service_owned mysql "$SYSTEMD_EXPECTED" \
+    || fail 'cgroup-v1 systemd hierarchy must verify a forking service daemon'
 SYSTEMD_SERVICE_TYPE=simple
 if _upgrade_service_owned mysql "$SYSTEMD_EXPECTED" >/dev/null 2>&1; then
     fail 'non-forking service must not substitute a child for an unexpected MainPID'
