@@ -661,6 +661,29 @@ _upgrade_recover_nginx_deleted_master() {
 }
 
 
+_upgrade_forking_service_process_owned() {
+    local service="$1" expected_real="$2"
+    local proc_root="${LNMP_UPGRADE_PROC_ROOT:-/proc}"
+    local cgroup_root="${LNMP_UPGRADE_CGROUP_ROOT:-/sys/fs/cgroup}"
+    local type control_group procs pid actual owned_pid='' matches=0
+    type=$(systemctl show "$service" -p Type --value 2>/dev/null || true)
+    [[ "$type" = forking ]] || return 1
+    control_group=$(systemctl show "$service" -p ControlGroup --value 2>/dev/null || true)
+    [[ "$control_group" = /* && "$control_group" != *..* ]] || return 1
+    procs="${cgroup_root}${control_group}/cgroup.procs"
+    [[ -r "$procs" ]] || return 1
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[1-9][0-9]*$ && -r "${proc_root}/${pid}/exe" ]] || continue
+        actual=$(readlink -f "${proc_root}/${pid}/exe" 2>/dev/null || true)
+        [[ "$actual" = "$expected_real" ]] || continue
+        owned_pid="$pid"
+        matches=$((matches + 1))
+    done < "$procs"
+    [[ $matches -eq 1 ]] || return 1
+    log_info "${service} uses a forking wrapper; verified ${expected_real} as PID ${owned_pid} in its systemd cgroup."
+}
+
+
 _upgrade_service_owned() {
     local service="$1" expected="$2" state pid actual expected_real
     local proc_root="${LNMP_UPGRADE_PROC_ROOT:-/proc}"
@@ -688,10 +711,16 @@ _upgrade_service_owned() {
         return 1
     }
     expected_real=$(readlink -f "$expected" 2>/dev/null || true)
-    [[ -n "$expected_real" && "$actual" = "$expected_real" ]] || {
-        log_err "${service} MainPID ${pid} runs ${actual:-unknown}; expected ${expected_real:-$expected}."
+    [[ -n "$expected_real" ]] || {
+        log_err "${service} expected executable cannot be resolved: ${expected}."
         return 1
     }
+    if [[ "$actual" = "$expected_real" ]] \
+        || _upgrade_forking_service_process_owned "$service" "$expected_real"; then
+        return 0
+    fi
+    log_err "${service} MainPID ${pid} runs ${actual:-unknown}; expected ${expected_real}."
+    return 1
 }
 
 _upgrade_available_kb() {
@@ -928,6 +957,7 @@ upgrade_inspect() {
     local failed=0 service expected state pid config_root scan available path index
     local backup_dir="${LNMP_UPGRADE_BACKUP_DIR:-/var/backups/lnmp}"
     local -a capacity_paths=("$cur_dir" /usr/local "$backup_dir")
+    _upgrade_select_php_target
     local -a services=(nginx php-fpm)
     local -a expected_bins=(/usr/local/nginx/sbin/nginx /usr/local/php/sbin/php-fpm)
     if [[ -x /usr/local/mariadb/bin/mariadbd ]]; then

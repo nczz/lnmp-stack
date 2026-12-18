@@ -415,9 +415,11 @@ ext:redis ext:imagick ext:apcu ext:swoole ext:memcached ext:imap
 phpmyadmin (legacy vulnerable deployment removal only)
 ```
 
-`inspect` checks OS and architecture, systemd ownership and `MainPID` binaries,
-native Nginx/PHP-FPM configuration tests, effective PHP configuration and scan
-directories, dynamic extensions, free space, and the normal version plan.
+`inspect` checks OS and architecture, systemd ownership and the exact managed
+daemon (including a single verified daemon inside a legacy forking service
+cgroup), native Nginx/PHP-FPM configuration tests, effective PHP configuration
+and scan directories, dynamic extensions, free space, and the normal version
+plan.
 `adopt` requires that preflight to pass, then records detected runtime versions
 and a root-only manifest with build arguments and configuration hashes. It does
 not rewrite active service or application files.

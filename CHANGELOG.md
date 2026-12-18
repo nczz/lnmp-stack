@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.50 — 2026-12-19
+
+### Legacy LNMP Adoption Safety
+
+- Accept an official LNMP forking database wrapper only when its systemd cgroup
+  contains exactly one process running the expected managed database binary;
+  ambiguous or unrelated processes remain blocking.
+- Select the installed PHP release-series target before inspection, allowing
+  same-ABI patch upgrades to preserve and verify custom extensions while still
+  blocking unmanaged extensions during a release-series migration.
+- Cover both legacy service ownership and same-series custom-extension
+  inspection with behavior tests.
+
 ## v1.7.49 — 2026-12-18
 
 ### Stable-Only Artifact Baseline

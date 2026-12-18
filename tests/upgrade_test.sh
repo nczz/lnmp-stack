@@ -452,6 +452,15 @@ set +e
 rc=$?
 set -e
 assert_eq 64 "$rc" 'unmanaged PHP extension refusal'
+(
+    _upgrade_runtime_version() {
+        [[ "$1" = php ]] && printf '8.3.37'
+    }
+    _upgrade_select_php_target
+    assert_eq "$PHP_83_VER" "$PHP_VER" 'inspection-compatible PHP patch target'
+    _upgrade_validate_php_extensions
+) || fail 'same-series inspection must preserve unmanaged dynamic extensions'
+
 rm -f "${PHP_UPGRADE_CONFIG_ROOT}/php.d/xdebug.ini"
 
 LEGACY_SCAN="${PHP_UPGRADE_CONFIG_ROOT}/legacy-conf.d"
@@ -624,6 +633,49 @@ if _upgrade_service_owned nginx "$EXPECTED_SERVICE_BIN" >/dev/null 2>&1; then
 fi
 unset -f systemctl
 unset LNMP_UPGRADE_PROC_ROOT LNMP_NGINX_PID_FILE
+SYSTEMD_PROC_ROOT="${TEST_TMP}/systemd-proc"
+SYSTEMD_CGROUP_ROOT="${TEST_TMP}/systemd-cgroup"
+SYSTEMD_EXPECTED="${TEST_TMP}/expected-mysqld"
+SYSTEMD_WRAPPER="${TEST_TMP}/mysqld-safe-wrapper"
+mkdir -p \
+    "${SYSTEMD_PROC_ROOT}/2100" \
+    "${SYSTEMD_PROC_ROOT}/2200" \
+    "${SYSTEMD_CGROUP_ROOT}/system.slice/mysql.service"
+touch "$SYSTEMD_EXPECTED" "$SYSTEMD_WRAPPER"
+SYSTEMD_EXPECTED=$(readlink -f "$SYSTEMD_EXPECTED")
+ln -s "$SYSTEMD_WRAPPER" "${SYSTEMD_PROC_ROOT}/2100/exe"
+ln -s "$SYSTEMD_EXPECTED" "${SYSTEMD_PROC_ROOT}/2200/exe"
+printf '2100\n2200\n' \
+    > "${SYSTEMD_CGROUP_ROOT}/system.slice/mysql.service/cgroup.procs"
+LNMP_UPGRADE_PROC_ROOT="$SYSTEMD_PROC_ROOT"
+LNMP_UPGRADE_CGROUP_ROOT="$SYSTEMD_CGROUP_ROOT"
+SYSTEMD_SERVICE_TYPE=forking
+systemctl() {
+    case "$*" in
+        'is-active mysql') printf 'active\n' ;;
+        'show mysql -p MainPID --value') printf '2100\n' ;;
+        'show mysql -p Type --value') printf '%s\n' "$SYSTEMD_SERVICE_TYPE" ;;
+        'show mysql -p ControlGroup --value') printf '/system.slice/mysql.service\n' ;;
+        *) return 1 ;;
+    esac
+}
+_upgrade_service_owned mysql "$SYSTEMD_EXPECTED" \
+    || fail 'forking service must accept one expected daemon in its systemd cgroup'
+SYSTEMD_SERVICE_TYPE=simple
+if _upgrade_service_owned mysql "$SYSTEMD_EXPECTED" >/dev/null 2>&1; then
+    fail 'non-forking service must not substitute a child for an unexpected MainPID'
+fi
+SYSTEMD_SERVICE_TYPE=forking
+mkdir -p "${SYSTEMD_PROC_ROOT}/2300"
+ln -s "$SYSTEMD_EXPECTED" "${SYSTEMD_PROC_ROOT}/2300/exe"
+printf '2100\n2200\n2300\n' \
+    > "${SYSTEMD_CGROUP_ROOT}/system.slice/mysql.service/cgroup.procs"
+if _upgrade_service_owned mysql "$SYSTEMD_EXPECTED" >/dev/null 2>&1; then
+    fail 'ambiguous expected daemons in one service cgroup must fail preflight'
+fi
+unset -f systemctl
+unset LNMP_UPGRADE_PROC_ROOT LNMP_UPGRADE_CGROUP_ROOT SYSTEMD_SERVICE_TYPE
+
 
 (
     proc_root="${TEST_TMP}/worker-proc"
