@@ -9,6 +9,8 @@ TEST_PREFIX="$TEST_TMP/runtime"
 
 # shellcheck source=../lib/common.sh
 source "$REPO_DIR/lib/common.sh"
+# shellcheck source=../lib/deps.sh
+source "$REPO_DIR/lib/deps.sh"
 export LOG_FILE="$TEST_TMP/install.log"
 
 make() {
@@ -39,5 +41,29 @@ else
     [[ $($TEST_PREFIX/bin/runtime-probe) = runtime-accessible ]] \
         || { printf 'FAIL: installed runtime tool is not executable\n' >&2; exit 1; }
 fi
+
+install() {
+    local arg
+    local -a args=()
+    for arg in "$@"; do
+        case "$arg" in
+            /home/*) arg="${TEST_TMP}${arg}" ;;
+        esac
+        args+=("$arg")
+    done
+    command install "${args[@]}"
+}
+_ensure_download_cache_directory() { :; }
+
+(
+    umask 077
+    create_dirs
+)
+
+for dir in /home/wwwroot /home/wwwroot/default /home/wwwlogs; do
+    [[ $(stat -c '%a' "${TEST_TMP}${dir}") = 755 ]] \
+        || { printf 'FAIL: service directory inherited restrictive umask: %s\n' "$dir" >&2; exit 1; }
+done
+unset -f install _ensure_download_cache_directory
 
 printf 'install_permissions_test: PASS\n'

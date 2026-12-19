@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.54 — 2026-12-19
+
+### Service Directory Permissions
+
+- Create webroot and web-log directories with explicit traversable modes instead
+  of inheriting a root automation caller's restrictive umask.
+- Keep restrictive installer umasks for secrets while proving the `www` service
+  account can traverse fresh-install content roots.
+
 ## v1.7.53 — 2026-12-19
 
 ### Deterministic Runtime Permissions

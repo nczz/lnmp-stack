@@ -189,8 +189,7 @@ check_dns() {
 }
 
 create_dirs() {
-    mkdir -p /home/wwwroot/default
-    mkdir -p /home/wwwlogs
+    install -d -m 0755 /home/wwwroot /home/wwwroot/default /home/wwwlogs
     _ensure_download_cache_directory "$LNMP_SOURCE_CACHE_ROOT"
 }
 

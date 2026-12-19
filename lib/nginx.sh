@@ -258,7 +258,7 @@ _deploy_nginx_conf() {
 
     # Default vhost
     local default_dir="${Default_Website_Dir:-/home/wwwroot/default}"
-    mkdir -p "$default_dir"
+    install -d -m 0755 "$default_dir"
     [[ -f "${cur_dir}/conf/nginx/default_vhost.conf" ]] && \
         sed "s|{{DEFAULT_DIR}}|${default_dir}|g" "${cur_dir}/conf/nginx/default_vhost.conf" \
             > /usr/local/nginx/conf/vhost/default.conf
