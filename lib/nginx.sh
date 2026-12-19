@@ -170,19 +170,20 @@ _install_nginx_lua_deps() {
     tar zxf "v${LUAJIT_VER}.tar.gz" || die "Cannot extract LuaJIT ${LUAJIT_VER}"
     cd "luajit2-${LUAJIT_VER}" || die "Cannot enter LuaJIT source directory"
     make -j"$(nproc)" PREFIX=/usr/local || die "Cannot build LuaJIT ${LUAJIT_VER}"
-    make install PREFIX=/usr/local || die "Cannot install LuaJIT ${LUAJIT_VER}"
+    _make_install_with_umask install PREFIX=/usr/local \
+        || die "Cannot install LuaJIT ${LUAJIT_VER}"
     ldconfig || die "Cannot refresh the runtime linker cache after LuaJIT installation"
 
     # Install the Lua libraries required at worker startup.
     cd "$LNMP_SOURCE_CACHE_ROOT" || die "Cannot enter source directory"
     tar zxf "v${LUA_RESTY_CORE_VER}.tar.gz" \
         || die "Cannot extract lua-resty-core ${LUA_RESTY_CORE_VER}"
-    make -C "lua-resty-core-${LUA_RESTY_CORE_VER}" install \
+    _make_install_with_umask -C "lua-resty-core-${LUA_RESTY_CORE_VER}" install \
         PREFIX=/usr/local LUA_LIB_DIR=/usr/local/share/lua/5.1 \
         || die "Cannot install lua-resty-core ${LUA_RESTY_CORE_VER}"
     tar zxf "v${LUA_RESTY_LRUCACHE_VER}.tar.gz" \
         || die "Cannot extract lua-resty-lrucache ${LUA_RESTY_LRUCACHE_VER}"
-    make -C "lua-resty-lrucache-${LUA_RESTY_LRUCACHE_VER}" install \
+    _make_install_with_umask -C "lua-resty-lrucache-${LUA_RESTY_LRUCACHE_VER}" install \
         PREFIX=/usr/local LUA_LIB_DIR=/usr/local/share/lua/5.1 \
         || die "Cannot install lua-resty-lrucache ${LUA_RESTY_LRUCACHE_VER}"
 

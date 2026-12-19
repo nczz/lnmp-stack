@@ -206,7 +206,7 @@ install_php() {
             || { rm -rf "$stage"; die "Cannot prepare PHP candidate prefix."; }
         cp -a /usr/local/php/. "$candidate/" \
             || { rm -rf "$stage"; die "Cannot seed PHP candidate with active configuration."; }
-        if ! make install INSTALL_ROOT="$stage" 2>&1 | tee -a "$LOG_FILE"; then
+        if ! _make_install_with_umask install INSTALL_ROOT="$stage"; then
             rm -rf "$stage"
             die "PHP candidate installation failed; active prefix was not changed."
         fi
@@ -223,8 +223,8 @@ install_php() {
         fi
         rm -rf "$stage"
     else
-        make install 2>&1 | tee -a "$LOG_FILE"
-        [[ ${PIPESTATUS[0]} -eq 0 ]] || die "PHP installation failed"
+        _make_install_with_umask install \
+            || die "PHP installation failed"
     fi
 
     if [[ "$mode" = 'install' ]]; then

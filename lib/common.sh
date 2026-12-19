@@ -612,6 +612,13 @@ tar_cd() {
     fi
 }
 
+# Run upstream installation with a predictable public runtime-directory umask.
+# Keep the caller's umask unchanged so secret/config creation remains private.
+_make_install_with_umask() {
+    (umask 022; make "$@") 2>&1 | tee -a "$LOG_FILE"
+    return "${PIPESTATUS[0]}"
+}
+
 # Compile and install with parallel make
 make_install() {
     local jobs
@@ -621,8 +628,8 @@ make_install() {
     local make_rc=${PIPESTATUS[0]}
     [[ $make_rc -eq 0 ]] || die "make failed (exit code: $make_rc)"
 
-    make install 2>&1 | tee -a "$LOG_FILE"
-    local install_rc=${PIPESTATUS[0]}
+    local install_rc=0
+    _make_install_with_umask install || install_rc=$?
     [[ $install_rc -eq 0 ]] || die "make install failed (exit code: $install_rc)"
 }
 

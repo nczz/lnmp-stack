@@ -35,6 +35,7 @@ jobs:
           shellcheck --severity=warning -x install.sh lib/*.sh tools/*.sh tools/lnmp tests/*.sh tests/integration/*/*.sh
           bash tests/sbom_test.sh
           bash tests/release_gate_test.sh
+          bash tests/install_permissions_test.sh
           bash tests/upgrade_test.sh
           bash tests/ssl_test.sh
           bash tests/db_client_test.sh
@@ -88,6 +89,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash coreutils grep sed gawk util-linux openssl logrotate python3
       - name: Run supported-Ubuntu behavior matrix
         run: |
+          bash tests/install_permissions_test.sh
           bash tests/upgrade_test.sh
           bash tests/ssl_test.sh
           bash tests/db_client_test.sh

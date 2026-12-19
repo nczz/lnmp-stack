@@ -221,8 +221,8 @@ install_redis_server() {
     if [[ "$mode" = 'upgrade' ]]; then
         systemctl stop redis || die "Cannot stop Redis for deployment."
     fi
-    make -C src PREFIX=/usr/local/redis install 2>&1 | tee -a "$LOG_FILE"
-    [[ ${PIPESTATUS[0]} -eq 0 ]] || die "Redis installation failed"
+    _make_install_with_umask -C src PREFIX=/usr/local/redis install \
+        || die "Redis installation failed"
 
     if [[ "$mode" = 'install' ]]; then
         mkdir -p /usr/local/redis/etc /usr/local/redis/var
@@ -264,8 +264,8 @@ install_memcached_server() {
     if [[ "$mode" = 'upgrade' ]]; then
         systemctl stop memcached || die "Cannot stop Memcached for deployment."
     fi
-    make install 2>&1 | tee -a "$LOG_FILE"
-    [[ ${PIPESTATUS[0]} -eq 0 ]] || die "Memcached installation failed"
+    _make_install_with_umask install \
+        || die "Memcached installation failed"
     ln -sf /usr/local/memcached/bin/memcached /usr/bin/memcached
     if [[ "$mode" = 'install' ]]; then
         cp "${cur_dir}/systemd/memcached.service" /etc/systemd/system/memcached.service

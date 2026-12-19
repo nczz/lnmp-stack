@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.53 — 2026-12-19
+
+### Deterministic Runtime Permissions
+
+- Isolate every source `make install` behind an explicit `022` umask while
+  preserving the caller's restrictive umask for secrets and configuration.
+- Prevent root automation using `umask 077` from producing PHP and other
+  runtime prefixes that service accounts cannot traverse or execute.
+- Cover unprivileged runtime execution under a restrictive installer umask.
+
 ## v1.7.52 — 2026-12-19
 
 ### Effective PHP Security Baseline

@@ -22,6 +22,8 @@ jobs:
         run: bash tests/sbom_test.sh
       - name: Release-gate behavior
         run: bash tests/release_gate_test.sh
+      - name: Runtime install permissions
+        run: bash tests/install_permissions_test.sh
       - name: Upgrade behavior
         run: bash tests/upgrade_test.sh
       - name: SSL behavior
@@ -64,6 +66,8 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash coreutils grep sed gawk util-linux openssl logrotate python3
+      - name: Runtime install permissions
+        run: bash tests/install_permissions_test.sh
       - name: Upgrade behavior
         run: bash tests/upgrade_test.sh
       - name: SSL behavior

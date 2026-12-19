@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+TEST_TMP=$(mktemp -d)
+trap 'rm -rf "$TEST_TMP"' EXIT
+chmod 0755 "$TEST_TMP"
+TEST_PREFIX="$TEST_TMP/runtime"
+
+# shellcheck source=../lib/common.sh
+source "$REPO_DIR/lib/common.sh"
+export LOG_FILE="$TEST_TMP/install.log"
+
+make() {
+    if [[ " $* " == *' install '* ]]; then
+        mkdir -p "$TEST_PREFIX/bin"
+        cat > "$TEST_PREFIX/bin/runtime-probe" <<'PROBE'
+#!/usr/bin/env bash
+printf '%s\n' runtime-accessible
+PROBE
+        chmod 0755 "$TEST_PREFIX/bin/runtime-probe"
+    fi
+}
+
+(
+    umask 077
+    _make_install_with_umask install
+)
+
+[[ $(stat -c '%a' "$TEST_PREFIX") = 755 ]] \
+    || { printf 'FAIL: runtime prefix inherited restrictive umask\n' >&2; exit 1; }
+[[ $(stat -c '%a' "$TEST_PREFIX/bin") = 755 ]] \
+    || { printf 'FAIL: runtime bin directory inherited restrictive umask\n' >&2; exit 1; }
+if (( EUID == 0 )); then
+    [[ $(setpriv --reuid=65534 --regid=65534 --clear-groups \
+        "$TEST_PREFIX/bin/runtime-probe") = runtime-accessible ]] \
+        || { printf 'FAIL: unprivileged runtime consumer cannot execute installed tool\n' >&2; exit 1; }
+else
+    [[ $($TEST_PREFIX/bin/runtime-probe) = runtime-accessible ]] \
+        || { printf 'FAIL: installed runtime tool is not executable\n' >&2; exit 1; }
+fi
+
+printf 'install_permissions_test: PASS\n'
