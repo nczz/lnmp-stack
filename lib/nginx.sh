@@ -230,6 +230,16 @@ _provision_service_logs() {
     log_info "Service logs provisioned with 365-day rotation under ${log_dir}."
 }
 
+_write_default_index() {
+    local default_dir="$1"
+    cat > "${default_dir}/index.html" <<'INDEXEOF'
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Server Ready</title></head>
+<body><h1>It works!</h1><p>LNMP stack is running.</p></body></html>
+INDEXEOF
+    chmod 0644 "${default_dir}/index.html"
+}
+
 _deploy_nginx_conf() {
     # Generate nginx.conf from template with tuning params
     sed -e "s|{{WORKER_PROCESSES}}|${NGINX_WORKER_PROCESSES}|g" \
@@ -264,11 +274,7 @@ _deploy_nginx_conf() {
             > /usr/local/nginx/conf/vhost/default.conf
 
     # Default index page
-    cat > "${default_dir}/index.html" <<'INDEXEOF'
-<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Server Ready</title></head>
-<body><h1>It works!</h1><p>LNMP stack is running.</p></body></html>
-INDEXEOF
+    _write_default_index "$default_dir"
 }
 
 _setup_default_catch_all() {

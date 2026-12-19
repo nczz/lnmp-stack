@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.55 — 2026-12-20
+
+### Default Site Readability
+
+- Write fresh-install default web content with explicit public read permission
+  so restrictive root automation umasks cannot produce an unreadable site.
+- Exercise the generated content as an unprivileged web worker in the
+  installation permission gate.
+
 ## v1.7.54 — 2026-12-19
 
 ### Service Directory Permissions

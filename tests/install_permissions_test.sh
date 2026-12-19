@@ -11,6 +11,8 @@ TEST_PREFIX="$TEST_TMP/runtime"
 source "$REPO_DIR/lib/common.sh"
 # shellcheck source=../lib/deps.sh
 source "$REPO_DIR/lib/deps.sh"
+# shellcheck source=../lib/nginx.sh
+source "$REPO_DIR/lib/nginx.sh"
 export LOG_FILE="$TEST_TMP/install.log"
 
 make() {
@@ -65,5 +67,20 @@ for dir in /home/wwwroot /home/wwwroot/default /home/wwwlogs; do
         || { printf 'FAIL: service directory inherited restrictive umask: %s\n' "$dir" >&2; exit 1; }
 done
 unset -f install _ensure_download_cache_directory
+default_dir="$TEST_TMP/default-site"
+install -d -m 0755 "$default_dir"
+(
+    umask 077
+    _write_default_index "$default_dir"
+)
+[[ $(stat -c '%a' "$default_dir/index.html") = 644 ]] \
+    || { printf 'FAIL: default site content inherited restrictive umask\n' >&2; exit 1; }
+if (( EUID == 0 )); then
+    setpriv --reuid=65534 --regid=65534 --clear-groups \
+        cat "$default_dir/index.html" >/dev/null \
+        || { printf 'FAIL: unprivileged web worker cannot read default site\n' >&2; exit 1; }
+else
+    cat "$default_dir/index.html" >/dev/null
+fi
 
 printf 'install_permissions_test: PASS\n'
