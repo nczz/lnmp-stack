@@ -106,6 +106,26 @@ _deploy_php_candidate() {
     return 0
 }
 
+_append_php_baseline_configure_args() {
+    local -n args_ref="$1"
+    args_ref+=(
+        --enable-xml
+        --enable-bcmath
+        --enable-shmop
+        --enable-sysvsem
+        --enable-mbregex
+        --enable-mbstring
+        --enable-pcntl
+        --enable-ftp
+        --enable-sockets
+        --enable-soap
+        --enable-calendar
+        --enable-intl
+        --enable-opcache
+        --enable-gd
+    )
+}
+
 install_php() {
     local mode="${1:-install}"
     [[ "$mode" = 'install' || "$mode" = 'upgrade' ]] || die "Invalid PHP install mode: ${mode}"
@@ -158,22 +178,10 @@ install_php() {
             --with-zip
             --with-gmp
             --with-readline
-            --enable-xml
-            --enable-bcmath
-            --enable-shmop
-            --enable-sysvsem
-            --enable-mbregex
-            --enable-mbstring
-            --enable-pcntl
-            --enable-sockets
-            --enable-soap
-            --enable-calendar
-            --enable-intl
-            --enable-opcache
-            --enable-gd
             --disable-debug
             --disable-rpath
         )
+        _append_php_baseline_configure_args php_configure_args
 
         [[ "${Enable_PHP_Fileinfo:-n}" = y ]] && php_configure_args+=( --enable-fileinfo ) || php_configure_args+=( --disable-fileinfo )
         [[ "${Enable_PHP_Exif:-n}" = y ]] && php_configure_args+=( --enable-exif )

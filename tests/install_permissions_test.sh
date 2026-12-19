@@ -13,6 +13,8 @@ source "$REPO_DIR/lib/common.sh"
 source "$REPO_DIR/lib/deps.sh"
 # shellcheck source=../lib/nginx.sh
 source "$REPO_DIR/lib/nginx.sh"
+# shellcheck source=../lib/php.sh
+source "$REPO_DIR/lib/php.sh"
 export LOG_FILE="$TEST_TMP/install.log"
 
 make() {
@@ -82,5 +84,12 @@ if (( EUID == 0 )); then
 else
     cat "$default_dir/index.html" >/dev/null
 fi
+
+php_capability_args=()
+_append_php_baseline_configure_args php_capability_args
+for required_arg in --enable-ftp --enable-soap --enable-sockets; do
+    printf '%s\n' "${php_capability_args[@]}" | grep -Fxq -- "$required_arg" \
+        || { printf 'FAIL: PHP baseline capability missing: %s\n' "$required_arg" >&2; exit 1; }
+done
 
 printf 'install_permissions_test: PASS\n'

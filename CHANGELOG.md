@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.56 — 2026-12-20
+
+### PHP FTP Capability
+
+- Compile the standard PHP FTP extension into fresh installations to preserve
+  WordPress and plugin filesystem behavior available on migrated legacy hosts.
+- Assert FTP, SOAP, and sockets in the testable fresh-build capability contract.
+
 ## v1.7.55 — 2026-12-20
 
 ### Default Site Readability
