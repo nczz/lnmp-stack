@@ -46,6 +46,8 @@ jobs:
         run: bash tests/security_service_logs_test.sh
       - name: PHP exception privacy repair
         run: bash tests/security_php_privacy_test.sh
+      - name: PHP OPcache reconciliation
+        run: bash tests/security_php_opcache_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
       - name: Fail2ban reconciliation
@@ -90,6 +92,8 @@ jobs:
         run: bash tests/security_service_logs_test.sh
       - name: PHP exception privacy repair
         run: bash tests/security_php_privacy_test.sh
+      - name: PHP OPcache reconciliation
+        run: bash tests/security_php_opcache_test.sh
       - name: Fresh-install security baseline
         run: bash tests/security_baseline_test.sh
       - name: Fail2ban reconciliation

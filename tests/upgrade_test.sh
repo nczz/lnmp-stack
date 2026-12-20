@@ -368,6 +368,7 @@ PHP_FPM_MAX_CHILDREN=29
 PHP_FPM_START_SERVERS=7
 PHP_FPM_MIN_SPARE=7
 PHP_FPM_MAX_SPARE=14
+RAM_MB=4096
 _deploy_php_conf
 _deploy_phpfpm_conf
 config_value "${PHP_CONFIG_DEST_DIR}/php.ini" disable_functions >/dev/null \
@@ -381,6 +382,21 @@ assert_eq "$PHP_FPM_DISABLE_FUNCTIONS" \
     'balanced web process denylist'
 assert_eq 29 "$(config_value "${PHP_CONFIG_DEST_DIR}/php-fpm.conf" pm.max_children)" \
     'FPM tuning render'
+assert_eq 256 \
+    "$(config_value "${PHP_CONFIG_DEST_DIR}/php.d/opcache.ini" opcache.memory_consumption)" \
+    '4 GiB OPcache memory profile'
+assert_eq 32 \
+    "$(config_value "${PHP_CONFIG_DEST_DIR}/php.d/opcache.ini" opcache.interned_strings_buffer)" \
+    '4 GiB OPcache interned strings profile'
+assert_eq 40000 \
+    "$(config_value "${PHP_CONFIG_DEST_DIR}/php.d/opcache.ini" opcache.max_accelerated_files)" \
+    '4 GiB OPcache file profile'
+assert_eq disable \
+    "$(config_value "${PHP_CONFIG_DEST_DIR}/php.d/opcache.ini" opcache.jit)" \
+    'OPcache JIT explicit disablement'
+assert_eq 0 \
+    "$(config_value "${PHP_CONFIG_DEST_DIR}/php.d/opcache.ini" opcache.jit_buffer_size)" \
+    'OPcache JIT memory release'
 
 PHP_FPM_DISABLE_FUNCTIONS='exec,stream_socket_server'
 _deploy_phpfpm_conf
@@ -403,7 +419,7 @@ assert_eq '' \
     "$(config_value "${PHP_CONFIG_DEST_DIR}/php-fpm.conf" 'php_admin_value[disable_functions]')" \
     'empty compatibility override'
 PHP_FPM_DISABLE_FUNCTIONS='exec,passthru,shell_exec,system,popen,proc_open,pcntl_exec,pcntl_fork'
-unset PHP_CONFIG_DEST_DIR PHP_CONFIG_PHP_BIN
+unset PHP_CONFIG_DEST_DIR PHP_CONFIG_PHP_BIN RAM_MB
 
 PHP_EXTENSION_DIR_PROBE="${TEST_TMP}/php-extension-dir-probe"
 cat > "$PHP_EXTENSION_DIR_PROBE" <<'EOF'

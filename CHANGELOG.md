@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.57 — 2026-12-20
+
+### Resource-Aware PHP OPcache
+
+- Size fresh-install OPcache memory, interned strings, and script capacity from
+  host RAM while explicitly disabling unused web-workload JIT reservation.
+- Add transactional `lnmp security php-opcache` reconciliation for existing
+  hosts with conflict refusal, CLI/FPM effective-state checks, graceful reload,
+  protected rollback evidence, and idempotent operation.
+- Exercise profile boundaries, conflict handling, rollback, fresh rendering,
+  supported Ubuntu containers, and privileged Docker verification.
+
 ## v1.7.56 — 2026-12-20
 
 ### PHP FTP Capability

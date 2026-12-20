@@ -1061,6 +1061,259 @@ EOF
     return 1
 }
 
+_php_opcache_effective() {
+    local php_bin="$1" php_fpm_bin="$2"
+    local memory_mb="$3" interned_mb="$4" max_files="$5"
+
+    "$php_bin" -r '
+        $expected = array_slice($argv, 1);
+        $actual = [
+            ini_get("opcache.enable"),
+            ini_get("opcache.enable_cli"),
+            ini_get("opcache.memory_consumption"),
+            ini_get("opcache.interned_strings_buffer"),
+            ini_get("opcache.max_accelerated_files"),
+            ini_get("opcache.validate_timestamps"),
+            ini_get("opcache.revalidate_freq"),
+            ini_get("opcache.save_comments"),
+            ini_get("opcache.jit"),
+            ini_get("opcache.jit_buffer_size"),
+        ];
+        exit(function_exists("opcache_get_status") && $actual === $expected ? 0 : 1);
+    ' -- 1 0 "$memory_mb" "$interned_mb" "$max_files" 1 60 1 disable 0 \
+        >/dev/null 2>&1 \
+        && "$php_fpm_bin" -i 2>/dev/null \
+            | awk -F ' => ' \
+                -v memory="$memory_mb" -v interned="$interned_mb" \
+                -v files="$max_files" '
+                    $1 == "opcache.enable" \
+                        && ($2 == "On" || $2 == "1") { enabled = 1 }
+                    $1 == "opcache.memory_consumption" \
+                        && $2 == memory { memory_ok = 1 }
+                    $1 == "opcache.interned_strings_buffer" \
+                        && $2 == interned { interned_ok = 1 }
+                    $1 == "opcache.max_accelerated_files" \
+                        && $2 == files { files_ok = 1 }
+                    $1 == "opcache.validate_timestamps" \
+                        && ($2 == "On" || $2 == "1") { timestamps = 1 }
+                    $1 == "opcache.revalidate_freq" && $2 == "60" { revalidate = 1 }
+                    $1 == "opcache.save_comments" \
+                        && ($2 == "On" || $2 == "1") { comments = 1 }
+                    $1 == "opcache.jit" \
+                        && ($2 == "disable" || $2 == "no value") { jit = 1 }
+                    $1 == "opcache.jit_buffer_size" && $2 == "0" { jit_buffer = 1 }
+                    END {
+                        exit enabled && memory_ok && interned_ok && files_ok \
+                            && timestamps && revalidate && comments && jit \
+                            && jit_buffer ? 0 : 1
+                    }
+                '
+}
+
+_php_opcache_find_conflicts() {
+    local scan_dir="$1" target="$2" file found=0
+
+    while IFS= read -r -d '' file; do
+        [[ "$file" = "$target" ]] && continue
+        if grep -Eq \
+            '^[[:space:]]*(zend_extension[[:space:]]*=[[:space:]]*"?([^"[:space:];]*/)?opcache(\.so)?"?|opcache\.[A-Za-z0-9_.]+[[:space:]]*=)' \
+            "$file"; then
+            printf 'Conflicting OPcache directive outside the managed file: %s\n' \
+                "$file" >&2
+            found=1
+        fi
+    done < <(find "$scan_dir" -maxdepth 1 -name '*.ini' -print0)
+    (( found == 0 ))
+}
+
+_restore_php_opcache() {
+    local target="$1" backup_file="$2" backup_dir="$3"
+    local php_fpm_bin="$4" systemctl_bin="$5" php_fpm_service="$6"
+    local status=rolled-back restore_temp=''
+
+    if [[ "$backup_file" = ABSENT ]]; then
+        rm -f -- "$target" || status=rollback-failed
+    else
+        restore_temp=$(mktemp "${target}.rollback.XXXXXX") \
+            || status=rollback-failed
+        if [[ "$status" = rolled-back ]] \
+                && { ! cp -p -- "$backup_file" "$restore_temp" \
+                    || ! mv -f -- "$restore_temp" "$target"; }; then
+            status=rollback-failed
+        fi
+        [[ -z "$restore_temp" || ! -e "$restore_temp" ]] \
+            || rm -f -- "$restore_temp"
+    fi
+    if [[ "$status" != rolled-back ]] \
+            || ! "$php_fpm_bin" -t >/dev/null 2>&1 \
+            || ! "$systemctl_bin" reload "$php_fpm_service" >/dev/null 2>&1 \
+            || ! "$systemctl_bin" is-active --quiet "$php_fpm_service"; then
+        status=rollback-failed
+    fi
+    printf '%s\n' "$status" > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/status"
+    printf 'PHP OPcache change %s. Backup: %s\n' "$status" "$backup_dir" >&2
+    [[ "$status" = rolled-back ]]
+}
+
+_repair_php_opcache() (
+    local php_bin="${LNMP_PHP_BIN:-/usr/local/php/bin/php}"
+    local php_fpm_bin="${LNMP_PHP_FPM_BIN:-/usr/local/php/sbin/php-fpm}"
+    local systemctl_bin="${LNMP_SYSTEMCTL_BIN:-systemctl}"
+    local php_fpm_service="${LNMP_PHP_FPM_SERVICE:-php-fpm}"
+    local backup_root="${LNMP_BACKUP_ROOT:-/var/backups/lnmp}"
+    local scan_dir="${LNMP_PHP_OPCACHE_SCAN_DIR:-}" target="${LNMP_PHP_OPCACHE_INI:-}"
+    local target_owner="${LNMP_PHP_OPCACHE_OWNER:-root}"
+    local target_group="${LNMP_PHP_OPCACHE_GROUP:-root}"
+    local ram_mb="${LNMP_OPCACHE_RAM_MB:-}" memory_mb interned_mb max_files
+    local target_uid target_gid temp='' backup_dir='' backup_file=ABSENT
+    local transaction_started=0 committed=0
+
+    _php_opcache_signal() {
+        trap - HUP INT TERM
+        if (( transaction_started != 0 && committed == 0 )); then
+            _restore_php_opcache "$target" "$backup_file" "$backup_dir" \
+                "$php_fpm_bin" "$systemctl_bin" "$php_fpm_service" || true
+        fi
+        [[ -z "$temp" ]] || rm -f -- "$temp"
+        exit 130
+    }
+    trap _php_opcache_signal HUP INT TERM
+
+    [[ -x "$php_bin" && -x "$php_fpm_bin" ]] || {
+        printf 'PHP CLI or PHP-FPM binary is unavailable.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    if [[ -z "$scan_dir" ]]; then
+        scan_dir=$("$php_bin" -r 'echo PHP_CONFIG_FILE_SCAN_DIR;' 2>/dev/null) || {
+            printf 'Cannot determine the effective PHP scan directory.\n' >&2
+            return "$EX_UNAVAILABLE"
+        }
+    fi
+    [[ "$scan_dir" = /* && -d "$scan_dir" && ! -L "$scan_dir" ]] || {
+        printf 'PHP scan directory is unavailable: %s\n' "$scan_dir" >&2
+        return "$EX_UNAVAILABLE"
+    }
+    [[ -n "$target" ]] || target="${scan_dir}/opcache.ini"
+    [[ "$(dirname "$target")" = "$scan_dir" ]] || {
+        printf 'Managed OPcache file must be directly inside the effective scan directory.\n' >&2
+        return "$EX_USAGE"
+    }
+    if [[ -e "$target" || -L "$target" ]]; then
+        [[ -f "$target" && ! -L "$target" ]] || {
+            printf 'Managed OPcache file must be a regular, non-symlink file: %s\n' \
+                "$target" >&2
+            return 1
+        }
+    fi
+    _php_opcache_find_conflicts "$scan_dir" "$target" || return "$EX_USAGE"
+    [[ -n "$ram_mb" ]] || ram_mb=$(_php_memory_mb)
+    read -r memory_mb interned_mb max_files < <(_php_opcache_profile "$ram_mb") \
+        || return "$EX_USAGE"
+    "$systemctl_bin" is-active --quiet "$php_fpm_service" || {
+        printf 'PHP-FPM is not active; refusing OPcache mutation.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    "$php_fpm_bin" -t >/dev/null 2>&1 || {
+        printf 'Existing PHP-FPM configuration is invalid; refusing OPcache mutation.\n' >&2
+        return 1
+    }
+
+    temp=$(mktemp "${scan_dir}/.opcache.XXXXXX") || return 1
+    _render_php_opcache_config "$ram_mb" > "$temp" || {
+        rm -f -- "$temp"
+        return 1
+    }
+    if [[ -f "$target" ]] && cmp -s "$temp" "$target" \
+            && _php_opcache_effective "$php_bin" "$php_fpm_bin" \
+                "$memory_mb" "$interned_mb" "$max_files"; then
+        rm -f -- "$temp"
+        temp=''
+        printf 'PHP OPcache profile is already current: RAM=%s MiB, cache=%s MiB, interned=%s MiB, files=%s.\n' \
+            "$ram_mb" "$memory_mb" "$interned_mb" "$max_files"
+        return 0
+    fi
+
+    target_uid=$(_security_resolve_uid "$target_owner") || {
+        rm -f -- "$temp"
+        return "$EX_UNAVAILABLE"
+    }
+    target_gid=$(_security_resolve_gid "$target_group") || {
+        rm -f -- "$temp"
+        return "$EX_UNAVAILABLE"
+    }
+    mkdir -p "$backup_root" || {
+        rm -f -- "$temp"
+        return 1
+    }
+    backup_dir=$(mktemp -d "${backup_root}/$(date +%Y%m%d%H%M%S)-php-opcache-XXXXXX") \
+        || {
+            rm -f -- "$temp"
+            return 1
+        }
+    chmod 0700 "$backup_dir"
+    if [[ -f "$target" ]]; then
+        backup_file="${backup_dir}/opcache.ini"
+        cp -p -- "$target" "$backup_file" || return 1
+    fi
+    printf '%s\t%s\n' "$backup_file" "$target" > "${backup_dir}/manifest"
+    printf 'pending\n' > "${backup_dir}/status"
+    chmod 0600 "${backup_dir}/manifest" "${backup_dir}/status"
+
+    if [[ "$backup_file" = ABSENT ]]; then
+        [[ ! -e "$target" && ! -L "$target" ]] || {
+            printf 'Managed OPcache file changed before commit; retry the repair.\n' >&2
+            rm -f -- "$temp"
+            printf 'aborted\n' > "${backup_dir}/status"
+            return "$EX_TEMPFAIL"
+        }
+    elif ! cmp -s -- "$target" "$backup_file"; then
+        printf 'Managed OPcache file changed before commit; retry the repair.\n' >&2
+        rm -f -- "$temp"
+        printf 'aborted\n' > "${backup_dir}/status"
+        return "$EX_TEMPFAIL"
+    fi
+
+    transaction_started=1
+    if ! chown "${target_uid}:${target_gid}" "$temp" \
+            || ! chmod 0644 "$temp" \
+            || ! mv -f -- "$temp" "$target"; then
+        [[ ! -e "$temp" ]] || rm -f -- "$temp"
+        temp=''
+        _restore_php_opcache "$target" "$backup_file" "$backup_dir" \
+            "$php_fpm_bin" "$systemctl_bin" "$php_fpm_service" || true
+        return 1
+    fi
+    temp=''
+
+    if "$php_fpm_bin" -t >/dev/null 2>&1 \
+            && "$systemctl_bin" reload "$php_fpm_service" \
+            && "$systemctl_bin" is-active --quiet "$php_fpm_service" \
+            && _php_opcache_effective "$php_bin" "$php_fpm_bin" \
+                "$memory_mb" "$interned_mb" "$max_files"; then
+        printf 'completed\n' > "${backup_dir}/status"
+        chmod 0600 "${backup_dir}/status"
+        committed=1
+        transaction_started=0
+        trap - HUP INT TERM
+        printf 'PHP OPcache profile updated: RAM=%s MiB, cache=%s MiB, interned=%s MiB, files=%s.\n' \
+            "$ram_mb" "$memory_mb" "$interned_mb" "$max_files"
+        printf 'Backup: %s\n' "$backup_dir"
+        return 0
+    fi
+
+    _restore_php_opcache "$target" "$backup_file" "$backup_dir" \
+        "$php_fpm_bin" "$systemctl_bin" "$php_fpm_service" || true
+    transaction_started=0
+    trap - HUP INT TERM
+    return 1
+)
+
+security_php_opcache() {
+    check_root
+    _repair_php_opcache
+}
+
 security_php_baseline() {
     check_root
     _repair_php_security_baseline

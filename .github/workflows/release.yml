@@ -47,6 +47,7 @@ jobs:
           bash tests/security_unknown_host_test.sh
           bash tests/security_service_logs_test.sh
           bash tests/security_php_privacy_test.sh
+          bash tests/security_php_opcache_test.sh
           bash tests/security_baseline_test.sh
           bash tests/security_fail2ban_test.sh
           sudo bash tests/firewall_test.sh
@@ -101,6 +102,7 @@ jobs:
           bash tests/security_unknown_host_test.sh
           bash tests/security_service_logs_test.sh
           bash tests/security_php_privacy_test.sh
+          bash tests/security_php_opcache_test.sh
           bash tests/security_baseline_test.sh
           bash tests/security_fail2ban_test.sh
           bash tests/firewall_test.sh

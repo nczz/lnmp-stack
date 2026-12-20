@@ -263,6 +263,49 @@ install_php() {
     log_ok "PHP ${PHP_VER} ${mode} completed."
 }
 
+_php_memory_mb() {
+    awk '/^MemTotal:/ { print int($2 / 1024); exit }' /proc/meminfo
+}
+
+_php_opcache_profile() {
+    local ram_mb="$1"
+
+    [[ "$ram_mb" =~ ^[1-9][0-9]*$ ]] || {
+        printf 'Invalid RAM size for PHP OPcache tuning: %s\n' "$ram_mb" >&2
+        return 1
+    }
+    if (( ram_mb <= 1024 )); then
+        printf '128 16 10000\n'
+    elif (( ram_mb <= 2048 )); then
+        printf '192 32 40000\n'
+    elif (( ram_mb <= 4096 )); then
+        printf '256 32 40000\n'
+    else
+        printf '512 64 100000\n'
+    fi
+}
+
+_render_php_opcache_config() {
+    local ram_mb="$1" memory_mb interned_mb max_files
+
+    read -r memory_mb interned_mb max_files < <(_php_opcache_profile "$ram_mb") \
+        || return 1
+    cat <<EOF
+[opcache]
+zend_extension=opcache.so
+opcache.enable=1
+opcache.enable_cli=0
+opcache.memory_consumption=${memory_mb}
+opcache.interned_strings_buffer=${interned_mb}
+opcache.max_accelerated_files=${max_files}
+opcache.validate_timestamps=1
+opcache.revalidate_freq=60
+opcache.save_comments=1
+opcache.jit=disable
+opcache.jit_buffer_size=0
+EOF
+}
+
 _deploy_php_conf() {
     local tz="${Timezone:-UTC}"
     local config_dir="${PHP_CONFIG_DEST_DIR:-/usr/local/php/etc}"
@@ -272,23 +315,10 @@ _deploy_php_conf() {
         -e "s|{{MEMORY_LIMIT}}|${PHP_MEMORY_LIMIT}|g" \
         "${cur_dir}/conf/php/php.ini" > "${config_dir}/php.ini"
 
-    # OPcache config
-    cat > "${config_dir}/php.d/opcache.ini" <<'EOF'
-[opcache]
-zend_extension=opcache.so
-opcache.enable=1
-opcache.enable_cli=0
-opcache.memory_consumption=128
-opcache.interned_strings_buffer=16
-opcache.max_accelerated_files=10000
-opcache.revalidate_freq=60
-opcache.save_comments=1
-; JIT is disabled by default because it can trigger runtime bugs on some
-; workloads and PHP extension combinations. OPcache itself remains enabled.
-; Uncomment both lines below only when the workload has been validated with JIT.
-; opcache.jit_buffer_size=64M
-; opcache.jit=1255
-EOF
+    # OPcache is shared by every PHP-FPM worker. Size it from host memory rather
+    # than using one fixed profile that exhausts on multi-site WordPress hosts.
+    _render_php_opcache_config "${RAM_MB:?RAM_MB is required for PHP tuning}" \
+        > "${config_dir}/php.d/opcache.ini"
 }
 
 _enforce_php_security_baseline() {

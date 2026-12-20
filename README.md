@@ -280,6 +280,25 @@ CLI and PHP-FPM effective settings, reloads PHP-FPM only after a successful
 native configuration test, and restores the prior overlay on failure.
 `php-exception-privacy` remains an equivalent command name.
 
+Fresh installs size the shared OPcache from physical RAM. Existing installations
+can apply the same profile without replacing `php.ini` or the FPM pool:
+
+```bash
+lnmp --yes security php-opcache
+```
+
+| Host RAM | OPcache memory | Interned strings | Cached files |
+|----------|----------------|------------------|--------------|
+| ≤ 1 GiB | 128 MiB | 16 MiB | 10,000 |
+| ≤ 2 GiB | 192 MiB | 32 MiB | 40,000 |
+| ≤ 4 GiB | 256 MiB | 32 MiB | 40,000 |
+| > 4 GiB | 512 MiB | 64 MiB | 100,000 |
+
+The repair explicitly disables JIT and its reserved buffer for web workloads,
+refuses competing OPcache directives in other scan-directory files, validates
+the effective CLI and PHP-FPM values, and gracefully reloads PHP-FPM. Every
+change has a root-only rollback copy under `/var/backups/lnmp/`.
+
 Fresh installs keep CLI `disable_functions` empty, set `enable_dl=Off`, and
 apply `PHP_FPM_DISABLE_FUNCTIONS` only to the `[www]` pool through
 `php_admin_value`. The default blocks external process creation without
@@ -344,6 +363,7 @@ Configs are automatically optimized based on server specs:
 | MySQL `max_connections` | 64 ~ 512 based on RAM |
 | PHP-FPM `pm.max_children` | = 30% of RAM ÷ 40MB per child |
 | PHP `memory_limit` | 64M ~ 512M based on RAM |
+| PHP OPcache | RAM-tiered 128M/16M/10K through 512M/64M/100K; JIT disabled |
 
 ## System Initialization
 

@@ -65,7 +65,8 @@ shellcheck --severity=warning -x \
 for test_script in \
     tests/crowdsec_test.sh \
     tests/cloudflare_test.sh \
-    tests/upgrade_test.sh; do
+    tests/upgrade_test.sh \
+    tests/security_php_opcache_test.sh; do
     bash "$test_script"
 done
 

@@ -13,6 +13,8 @@ source "${LNMP_DIR}/lnmp.conf"
 source "${LNMP_DIR}/lib/common.sh"
 # shellcheck source=../lib/fail2ban.sh
 source "${LNMP_DIR}/lib/fail2ban.sh"
+# shellcheck source=../lib/php.sh
+source "${LNMP_DIR}/lib/php.sh"
 # shellcheck source=../lib/security_repair.sh
 source "${LNMP_DIR}/lib/security_repair.sh"
 # shellcheck source=../lib/vhost_security.sh
@@ -21,7 +23,7 @@ source "${LNMP_DIR}/lib/vhost_security.sh"
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp security {fail2ban|php-script-guard|wordpress-hardening|unknown-host|service-logs|php-baseline|php-exception-privacy|vhost-modes}
+  lnmp security {fail2ban|php-script-guard|wordpress-hardening|unknown-host|service-logs|php-baseline|php-opcache|php-exception-privacy|vhost-modes}
 
 Commands:
   fail2ban          Install or reconcile managed SSH/Nginx jails. Optional:
@@ -38,6 +40,8 @@ Commands:
   php-baseline      Disable session upload progress and hide function arguments
                     in production exception traces, then validate and reload
                     PHP-FPM transactionally.
+  php-opcache       Reconcile a RAM-sized OPcache profile, explicitly disable
+                    JIT, validate CLI and PHP-FPM, then reload transactionally.
   php-exception-privacy
                     Compatibility name for php-baseline.
   vhost-modes       Install the shared per-vhost policy selector without
@@ -50,7 +54,8 @@ The WordPress repair also waits for a stable worker handoff and rolls back
 after interruption.
 Service-log repair preserves file contents and operator policies that manage
 anything outside /home/wwwlogs. PHP baseline repair changes only the effective
-managed security overlay and restores it if validation or reload fails.
+managed security overlay. OPcache repair owns only `opcache.ini`, refuses
+competing directives, and restores its prior profile if validation fails.
 Vhost-mode repair adds one stable HTTP-level include and preserves all
 operator-owned vhosts. New sites default to managed protection; use
 `lnmp vhost security <domain> --mode unmanaged` for an explicit opt-out.
@@ -127,6 +132,14 @@ case "${1:-}" in
         esac
         reject_extra_args 'lnmp security php-baseline' "$@"
         security_php_baseline
+        ;;
+    php-opcache)
+        shift
+        case "${1:-}" in
+            --help|-h|help) echo 'Usage: lnmp security php-opcache'; exit 0 ;;
+        esac
+        reject_extra_args 'lnmp security php-opcache' "$@"
+        security_php_opcache
         ;;
     php-exception-privacy)
         shift
