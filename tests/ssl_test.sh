@@ -393,6 +393,25 @@ openssl x509 -in "${SSL_DIR}/self.example.com/fullchain.pem" -noout -ext subject
     | grep -Fq 'DNS:self.example.com, DNS:www.self.example.com' \
     || fail 'self-signed certificate SANs must include vhost aliases'
 
+sed -i \
+    -e "s#${SSL_DIR}/self.example.com/fullchain.pem#${SSL_DIR}/self.example.com/fullchain.cer#" \
+    -e "s#${SSL_DIR}/self.example.com/key.pem#${SSL_DIR}/self.example.com/self.example.com.key#" \
+    "$SELF_CONF"
+env LNMP_ASSUME_YES=1 \
+    ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    LNMP_NGINX_CONF_DIR="$SECURITY_ROOT" VHOST_SECURITY_DIR="$SECURITY_MODES" \
+    NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+    LNMP_BACKUP_ROOT="${TEST_TMP}/backups" \
+    bash "${REPO_DIR}/tools/ssl.sh" self self.example.com \
+    --domains "www.self.example.com" \
+    >"${TEST_TMP}/self-reconcile-output" 2>&1
+assert_line "    ssl_certificate ${SSL_DIR}/self.example.com/fullchain.pem;" "$SELF_CONF" \
+    'existing HTTPS certificate path reconciliation'
+assert_line "    ssl_certificate_key ${SSL_DIR}/self.example.com/key.pem;" "$SELF_CONF" \
+    'existing HTTPS key path reconciliation'
+grep -Fq 'Existing SSL vhost reconciled.' "${TEST_TMP}/self-reconcile-output" \
+    || fail 'certificate path reconciliation must report the existing HTTPS update'
+
 for signal_case in 'rewrite TERM' 'append INT' 'policy TERM'; do
     read -r signal_phase signal_kind <<< "$signal_case"
     SIGNAL_SSL_DOMAIN="signal-ssl-${signal_phase}.example.com"

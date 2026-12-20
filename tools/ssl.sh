@@ -577,10 +577,10 @@ _mixed_scheme_redirect_server_exists() {
 # mistaken for the legacy server-level redirect.
 _rewrite_managed_vhost() {
     local vhost_conf="$1" desired_names="${2:-}" backup_dir="$3"
-    local rendered staged backup_file
+    local desired_cert_dir="${4:-}" rendered staged backup_file
     rendered=$(mktemp "${vhost_conf}.rendered.XXXXXX") \
         || die_code "$EX_UNAVAILABLE" "Cannot stage vhost repair for ${vhost_conf}."
-    if ! awk -v desired_names="$desired_names" '
+    if ! awk -v desired_names="$desired_names" -v desired_cert_dir="$desired_cert_dir" '
         function brace_delta(text, copy, opens, closes) {
             copy = text
             opens = gsub(/\{/, "{", copy)
@@ -663,6 +663,8 @@ _rewrite_managed_vhost() {
                 out_depth = 0
                 out_opened = 0
                 out_count++
+                out_target_ssl = (is_ssl[out_count] && !selected_ssl)
+                if (out_target_ssl) selected_ssl = 1
             }
             if (!out_server) {
                 print
@@ -687,11 +689,23 @@ _rewrite_managed_vhost() {
                 out_depth += delta
                 next
             }
-            if (is_ssl[out_count] && desired_names != "" && !synced_names &&
+            if (out_target_ssl && desired_names != "" && !synced_names &&
                     before_depth == 1 &&
                     $0 ~ /^[[:space:]]*server_name[[:space:]]+/) {
                 print "    server_name " desired_names ";"
                 synced_names = 1
+                out_depth += delta
+                next
+            }
+            if (out_target_ssl && desired_cert_dir != "" && before_depth == 1 &&
+                    $0 ~ /^[[:space:]]*ssl_certificate_key[[:space:]]+/) {
+                print "    ssl_certificate_key " desired_cert_dir "/key.pem;"
+                out_depth += delta
+                next
+            }
+            if (out_target_ssl && desired_cert_dir != "" && before_depth == 1 &&
+                    $0 ~ /^[[:space:]]*ssl_certificate[[:space:]]+/) {
+                print "    ssl_certificate " desired_cert_dir "/fullchain.pem;"
                 out_depth += delta
                 next
             }
@@ -1022,7 +1036,7 @@ _apply_ssl_vhost() (
     transaction_started=1
     mutation=1
 
-    if _rewrite_managed_vhost "$vhost_conf" "$server_names" "$backup_dir"; then
+    if _rewrite_managed_vhost "$vhost_conf" "$server_names" "$backup_dir" "$cert_dir"; then
         repaired="y"
     fi
     _ssl_vhost_signal_hook rewrite

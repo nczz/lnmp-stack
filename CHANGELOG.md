@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.59 — 2026-12-20
+
+### Existing HTTPS Certificate Reconciliation
+
+- Rebind an existing managed HTTPS server to the certificate and key installed
+  by the current `lnmp ssl install` or `lnmp ssl self` transaction.
+- Preserve the transactional Nginx validation, reload, and rollback contract
+  while replacing legacy certificate paths.
+- Cover migration from historical `.cer`/domain-key paths to managed PEM paths.
+
 ## v1.7.58 — 2026-12-20
 
 ### ACME EC-384 Default
