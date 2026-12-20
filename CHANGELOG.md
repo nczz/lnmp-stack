@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.58 — 2026-12-20
+
+### ACME EC-384 Default
+
+- Default new Let's Encrypt certificates to EC-384 after pinned acme.sh 3.1.8
+  began rejecting implicit EC-256 issuance.
+- Preserve the explicit `--keytype ec-256` contract with acme.sh's required
+  force override while keeping ordinary issuance non-forced.
+- Exercise both the recommended default and explicit legacy key paths.
+
 ## v1.7.57 — 2026-12-20
 
 ### Resource-Aware PHP OPcache

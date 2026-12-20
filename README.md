@@ -949,7 +949,8 @@ Self-signed certificates include the primary domain and aliases as SANs. When
 `server_name`; an existing HTTPS block is reconciled instead of skipped.
 
 - Uses Let's Encrypt as default CA
-- EC-256 key type by default
+- EC-384 key type by default; explicit legacy EC-256 requests use acme.sh's
+  required force override
 - HTTP-01 remains the default; DNS-01 must be selected explicitly
 - ACME account/domain configuration is restricted to mode `600`
 - HTTPS catch-all with `ssl_reject_handshake` prevents cert leakage via IP

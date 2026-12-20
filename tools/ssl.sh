@@ -135,7 +135,7 @@ Options:
   --domains "d1 d2"        Additional certificate names. DNS-01 accepts a
                            left-most wildcard such as *.example.com.
   --webroot /path          HTTP-01 webroot; defaults to the existing vhost root.
-  --keytype type           ec-256 (default), ec-384, 2048, 3072, or 4096.
+  --keytype type           ec-384 (default), ec-256, 2048, 3072, or 4096.
   --challenge http|dns     ACME challenge type; default: http.
   --dns-provider name      DNS API hook: dns_cf, dns_aws, dns_ali, or dns_dp.
   --dns-credentials file   Optional root/operator-owned mode-600 NAME=value
@@ -230,7 +230,7 @@ _ensure_acme() {
 }
 
 ssl_install() {
-    local domain="" more_domains="" webroot="" keytype="ec-256"
+    local domain="" more_domains="" webroot="" keytype="ec-384"
     local challenge="http" dns_provider="" dns_credentials="" dns_sleep="" update_vhost="y"
 
     while [[ $# -gt 0 ]]; do
@@ -336,9 +336,12 @@ ssl_install() {
 
     echo "Issuing certificate for ${domain} with ${challenge^^}-01..."
     local issue_rc=0
-    "$ACME_BIN" --home "$ACME_HOME" --issue "${domain_args[@]}" \
-        "${challenge_args[@]}" --keylength "$keytype" --server letsencrypt \
-        || issue_rc=$?
+    local -a issue_args=(--home "$ACME_HOME" --issue "${domain_args[@]}"
+        "${challenge_args[@]}" --keylength "$keytype" --server letsencrypt)
+    # acme.sh 3.1.8 requires an explicit override for the still-supported but
+    # deprecated EC-256 choice. New certificates default to EC-384.
+    [[ "$keytype" = ec-256 ]] && issue_args+=(--force)
+    "$ACME_BIN" "${issue_args[@]}" || issue_rc=$?
     _secure_acme_state
     [[ "$challenge" = dns ]] && _clear_dns_credentials "$dns_provider"
     if [[ $issue_rc -ne 0 && $issue_rc -ne 2 ]]; then

@@ -202,6 +202,17 @@ if grep -Fqx 'ARG=--dns' "$ACME_CALL_LOG"; then
 fi
 assert_line 'ARG=--server' "$ACME_CALL_LOG" 'explicit ACME server option'
 assert_line 'ARG=letsencrypt' "$ACME_CALL_LOG" "Let's Encrypt remains the default CA"
+assert_line 'ARG=--keylength' "$ACME_CALL_LOG" 'default certificate key option'
+assert_line 'ARG=ec-384' "$ACME_CALL_LOG" 'recommended default certificate key type'
+if grep -Fqx 'ARG=--force' "$ACME_CALL_LOG"; then
+    fail 'default EC-384 issuance must not be forced'
+fi
+
+: > "$ACME_CALL_LOG"
+run_ssl install http.example.com --webroot "$WEBROOT" --keytype ec-256 \
+    --no-vhost-update >"${TEST_TMP}/http-ec256-output" 2>&1
+assert_line 'ARG=ec-256' "$ACME_CALL_LOG" 'explicit legacy EC-256 key type'
+assert_line 'ARG=--force' "$ACME_CALL_LOG" 'explicit legacy EC-256 override'
 
 set +e
 run_ssl install missing.example.com --challenge dns --dns-provider dns_cf \
