@@ -321,17 +321,25 @@ _crowdsec_install_engine_files() {
     chmod 0644 "$CROWDSEC_SERVICE_FILE" || return 1
 }
 
+_crowdsec_required_hub_parsers() {
+    printf '%s\n' crowdsecurity/syslog-logs
+}
+
+_crowdsec_required_hub_collections() {
+    printf '%s\n' \
+        crowdsecurity/nginx \
+        crowdsecurity/appsec-virtual-patching \
+        crowdsecurity/appsec-generic-rules \
+        crowdsecurity/appsec-wordpress \
+        crowdsecurity/wordpress \
+        crowdsecurity/whitelist-good-actors
+}
+
 _crowdsec_install_hub() {
     local collection parser
-    local -a parsers=(
-        crowdsecurity/syslog-logs
-    )
-    local -a collections=(
-        crowdsecurity/nginx
-        crowdsecurity/appsec-virtual-patching
-        crowdsecurity/appsec-generic-rules
-        crowdsecurity/whitelist-good-actors
-    )
+    local -a parsers=() collections=()
+    mapfile -t parsers < <(_crowdsec_required_hub_parsers)
+    mapfile -t collections < <(_crowdsec_required_hub_collections)
     CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
         || return "$EX_TEMPFAIL"
     for parser in "${parsers[@]}"; do
@@ -344,6 +352,22 @@ _crowdsec_install_hub() {
             _crowdsec_run_cscli collections install "$collection" \
             || return "$EX_TEMPFAIL"
     done
+}
+
+_crowdsec_reconcile_required_hub_content() {
+    local item missing name type
+    missing=$(_crowdsec_missing_required_hub_content) || return "$EX_UNAVAILABLE"
+    while IFS=: read -r type name; do
+        [[ -n "$type" && -n "$name" ]] || continue
+        case "$type" in
+            parsers) item=parsers ;;
+            collections) item=collections ;;
+            *) return "$EX_UNAVAILABLE" ;;
+        esac
+        CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 \
+            _crowdsec_run_cscli "$item" install "$name" \
+            || return "$EX_TEMPFAIL"
+    done <<< "$missing"
 }
 
 _crowdsec_lua_cjson_dir() {
@@ -826,32 +850,43 @@ crowdsec_install() (
     printf 'CrowdSec %s installed with role %s.\n' "$CROWDSEC_VER" "$role"
 )
 
-_crowdsec_validate_required_hub_content() {
+_crowdsec_missing_required_hub_content() {
+    local collection parser
+    local -a parsers=() collections=() required=()
+    mapfile -t parsers < <(_crowdsec_required_hub_parsers)
+    mapfile -t collections < <(_crowdsec_required_hub_collections)
+    for parser in "${parsers[@]}"; do
+        required+=("parsers:${parser}")
+    done
+    for collection in "${collections[@]}"; do
+        required+=("collections:${collection}")
+    done
     _crowdsec_run_cscli hub list --status installed --full -o raw \
         | python3 -c '
 import csv
 import sys
 
 required = {
-    ("crowdsecurity/syslog-logs", "parsers"),
-    ("crowdsecurity/nginx", "collections"),
-    ("crowdsecurity/appsec-virtual-patching", "collections"),
-    ("crowdsecurity/appsec-generic-rules", "collections"),
-    ("crowdsecurity/whitelist-good-actors", "collections"),
+    tuple(item.split(":", 1))
+    for item in sys.argv[1:]
 }
 installed = {
-    (row.get("name", ""), row.get("type", ""))
+    (row.get("type", ""), row.get("name", ""))
     for row in csv.DictReader(sys.stdin)
 }
-missing = sorted(required - installed)
-if missing:
-    print(
-        "Required CrowdSec Hub content is missing: "
-        + ", ".join(name for name, _ in missing),
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
-' || return "$EX_UNAVAILABLE"
+for item_type, name in sorted(required - installed):
+    print(f"{item_type}:{name}")
+' "${required[@]}"
+}
+
+_crowdsec_validate_required_hub_content() {
+    local item missing
+    missing=$(_crowdsec_missing_required_hub_content) || return "$EX_UNAVAILABLE"
+    [[ -z "$missing" ]] && return 0
+    while IFS= read -r item; do
+        printf 'Required CrowdSec Hub content is missing: %s\n' "${item#*:}" >&2
+    done <<< "$missing"
+    return "$EX_UNAVAILABLE"
 }
 
 _crowdsec_rules_state_value() {
@@ -907,8 +942,9 @@ _crowdsec_restore_rules() {
 
 crowdsec_rules_update() (
     local backup_dir='' committed=0 index_path="${CROWDSEC_CONFIG_DIR}/hub/.index.json"
-    local index_hash='' last_success='' mutation_started=0 new_index='' old_index=''
-    local probe_started=0 role='' service_stopped=0 state_attempt='' state_result=failed
+    local index_changed=0 index_hash='' last_success='' mutation_started=0
+    local new_index='' old_index='' probe_started=0 role='' service_stopped=0
+    local state_attempt='' state_result=failed
     local state_started=0 lock_dir
 
     # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
@@ -1005,16 +1041,19 @@ crowdsec_rules_update() (
     CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub update \
         || return "$EX_TEMPFAIL"
     if cmp -s "$old_index" "$index_path"; then
-        _crowdsec_validate_required_hub_content || return "$EX_UNAVAILABLE"
         probe_started=0
-        committed=1
-        state_result=current
-        printf 'CrowdSec Hub content is already current; service was not stopped.\n'
-        return 0
+        if _crowdsec_validate_required_hub_content >/dev/null 2>&1; then
+            committed=1
+            state_result=current
+            printf 'CrowdSec Hub content is already current; service was not stopped.\n'
+            return 0
+        fi
+    else
+        cp -p -- "$index_path" "$new_index" || return 1
+        cp -p -- "$old_index" "$index_path" || return 1
+        probe_started=0
+        index_changed=1
     fi
-    cp -p -- "$index_path" "$new_index" || return 1
-    cp -p -- "$old_index" "$index_path" || return 1
-    probe_started=0
 
     install -d -m 0700 "$CROWDSEC_BACKUP_ROOT" || return 1
     backup_dir=$(mktemp -d "${CROWDSEC_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-crowdsec-rules-XXXXXX") \
@@ -1028,9 +1067,12 @@ crowdsec_rules_update() (
     cp -a "$CROWDSEC_DATA_DIR" "${backup_dir}/data" || return 1
     export CROWDSEC_RULES_OWNER_PID="$BASHPID"
     mutation_started=1
-    cp -p -- "$new_index" "$index_path" || return 1
-    CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub upgrade \
-        || return "$EX_TEMPFAIL"
+    if (( index_changed != 0 )); then
+        cp -p -- "$new_index" "$index_path" || return 1
+        CROWDSEC_CSCLI_TIMEOUT_SECONDS=600 _crowdsec_run_cscli hub upgrade \
+            || return "$EX_TEMPFAIL"
+    fi
+    _crowdsec_reconcile_required_hub_content || return "$EX_TEMPFAIL"
     _crowdsec_validate_required_hub_content || return "$EX_TEMPFAIL"
     "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
         || return "$EX_TEMPFAIL"
@@ -1119,6 +1161,9 @@ crowdsec_repair() (
         || return "$EX_UNAVAILABLE"
     "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_UNAVAILABLE"
     _crowdsec_run_cscli lapi status >/dev/null || return "$EX_UNAVAILABLE"
+    if ! _crowdsec_validate_required_hub_content >/dev/null 2>&1; then
+        crowdsec_rules_update || return $?
+    fi
 
     candidate=$(mktemp "${CROWDSEC_SERVICE_FILE}.repair.XXXXXX") || return 1
     _crowdsec_render_service "$candidate" || return 1

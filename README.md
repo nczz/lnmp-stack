@@ -693,11 +693,15 @@ new LAPI connections. Equivalent pre-existing rules are rejected rather than
 reordered or adopted; final order is verified and rollback removes only rules
 recorded as newly inserted.
 
-Default content installs Nginx detection, virtual patching, generic AppSec
-rules, and CrowdSec's maintained good-actor whitelist (including verified
-search crawlers). It does not install full OWASP CRS or emit CAPTCHA decisions.
-This keeps API/webhook traffic non-interactive. Static operator allowlists take
-effect immediately:
+Default content installs Nginx detection, generic and WordPress-specific
+virtual patching, WordPress brute-force and probe detection, and CrowdSec's
+maintained good-actor whitelist (including verified search crawlers).
+WordPress support is additive: generic AppSec and Nginx detection remain active
+for every managed workload. The default does not install full OWASP CRS or emit
+CAPTCHA decisions because broad anomaly rules require workload-specific tuning;
+this keeps API, webhook, checkout, upload, and administration traffic
+non-interactive and avoids making an unreviewed false positive a production
+outage. Static operator allowlists take effect immediately:
 
 ```bash
 # Run on a standalone host or the controller; nodes consume that shared state.
@@ -719,20 +723,27 @@ lnmp crowdsec rules schedule status
 lnmp --yes crowdsec rules schedule disable
 ```
 
-`crowdsec repair` idempotently reconciles the managed systemd sandbox and the
-required raw-log parser. It stops only a healthy existing engine, preserves a
-root-only copy of the service unit plus complete managed configuration and data
-trees, and restores all three with service-health proof on failure.
+`crowdsec repair` idempotently reconciles the managed systemd sandbox, required
+raw-log parser, and project-required Hub collections. Missing Hub content first
+uses the same locked, backed-up, health-checked rule-update transaction described
+below; service and parser repair then proceeds independently. It stops only a
+healthy existing engine, preserves a root-only copy of the service unit plus
+complete managed configuration and data trees, and restores each failed
+transaction with service-health proof.
 
 Manual and scheduled rule updates share one non-blocking lock. Each run first
 downloads only the Hub index while CrowdSec remains active. If the index is
 unchanged, required managed content is verified and the engine is not stopped.
-When content changed, LNMP restores the prior index, stops CrowdSec, captures a
-consistent root-only backup of the complete managed configuration and data
-trees, applies the new index, upgrades Hub content, validates required parsers
-and collections plus the complete engine configuration, then requires both
-service and LAPI health. Failure or termination restores both trees and proves
-LAPI health; the Nginx bouncer remains fail-open while LAPI is unavailable.
+When the index changed or newly required managed content is absent, LNMP
+restores the prior index when needed, stops CrowdSec, captures a consistent
+root-only backup of the complete managed configuration and data trees, applies
+the new index, upgrades installed Hub content, installs newly required parsers
+and collections, validates the resulting inventory plus the complete engine
+configuration, then requires both service and LAPI health. This lets an enabled
+schedule adopt new project-required collections on an existing host even when
+the upstream index itself is unchanged. Failure or termination restores both
+trees and proves LAPI health; the Nginx bouncer remains fail-open while LAPI is
+unavailable.
 
 The opt-in systemd timer runs daily with a stable host-specific delay of up to
 six hours, catches up after downtime, and records root-only last-attempt,

@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## v1.7.60 — 2026-12-27
+
+### Additive WordPress CrowdSec Protection
+
+- Install CrowdSec's WordPress virtual-patching and behavioral detection
+  collections alongside the existing generic AppSec and Nginx protections.
+- Reconcile both WordPress collections during transactional Hub updates and
+  existing-install repair so scheduled and explicit reconciliation paths adopt
+  them even when the upstream index is unchanged; reject and roll back partial
+  or failed migrations.
+- Preserve the workload-neutral default by keeping full OWASP CRS opt-in until
+  its broad anomaly rules have workload-specific false-positive tuning.
+
 ## v1.7.59 — 2026-12-20
 
 ### Existing HTTPS Certificate Reconciliation

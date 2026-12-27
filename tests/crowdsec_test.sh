@@ -182,6 +182,10 @@ _crowdsec_run_cscli() { printf '%s\n' "$*" >> "$HUB_INSTALL_LOG"; }
 _crowdsec_install_hub
 assert_line 'parsers install crowdsecurity/syslog-logs' "$HUB_INSTALL_LOG" \
     'raw Nginx log parser install'
+assert_line 'collections install crowdsecurity/appsec-wordpress' "$HUB_INSTALL_LOG" \
+    'WordPress AppSec collection install'
+assert_line 'collections install crowdsecurity/wordpress' "$HUB_INSTALL_LOG" \
+    'WordPress behavior collection install'
 # shellcheck source=/dev/null
 source "${REPO_DIR}/lib/crowdsec.sh"
 
@@ -251,6 +255,8 @@ cat > "$CSCLI_BIN" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_CSCLI_LOG"
 parser_state="${CROWDSEC_CONFIG_DIR}/hub/syslog-parser-installed"
+wordpress_appsec_state="${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed"
+wordpress_behavior_state="${CROWDSEC_CONFIG_DIR}/hub/wordpress-installed"
 if [[ "$*" == *'parsers inspect crowdsecurity/syslog-logs'* ]]; then
     [[ -f "$parser_state" ]]
     exit
@@ -258,15 +264,26 @@ fi
 if [[ "$*" == *'parsers install crowdsecurity/syslog-logs'* ]]; then
     : > "$parser_state"
 fi
+if [[ "$*" == *'collections install crowdsecurity/appsec-wordpress'* ]]; then
+    [[ "${FAKE_WORDPRESS_COLLECTION_INSTALL_FAIL:-0}" != 1 ]] || exit 1
+    : > "$wordpress_appsec_state"
+fi
+if [[ "$*" == *'collections install crowdsecurity/wordpress'* ]]; then
+    : > "$wordpress_behavior_state"
+fi
 if [[ "$*" == *'hub list --status installed --full -o raw'* ]]; then
     printf '%s\n' \
         'name,status,version,description,type' \
         'crowdsecurity/syslog-logs,enabled,1.0,,parsers' \
         'crowdsecurity/nginx,enabled,1.0,,collections' \
         'crowdsecurity/appsec-virtual-patching,enabled,1.0,,collections' \
-        'crowdsecurity/appsec-generic-rules,enabled,1.0,,collections'
-    if [[ "${FAKE_HUB_CONTENT_MISSING:-0}" != 1 ]]; then
-        printf '%s\n' 'crowdsecurity/whitelist-good-actors,enabled,1.0,,collections'
+        'crowdsecurity/appsec-generic-rules,enabled,1.0,,collections' \
+        'crowdsecurity/whitelist-good-actors,enabled,1.0,,collections'
+    if [[ -f "$wordpress_appsec_state" ]]; then
+        printf '%s\n' 'crowdsecurity/appsec-wordpress,enabled,1.0,,collections'
+    fi
+    if [[ -f "$wordpress_behavior_state" ]]; then
+        printf '%s\n' 'crowdsecurity/wordpress,enabled,1.0,,collections'
     fi
     exit
 fi
@@ -362,6 +379,8 @@ export FAKE_TIMER_ACTIVE="${TEST_TMP}/timer-active"
 
 export FAKE_ENGINE_ACTIVE="${TEST_TMP}/engine-active"
 : > "$FAKE_CROWDSEC_ACTIVE"
+: > "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed"
+: > "${CROWDSEC_CONFIG_DIR}/hub/wordpress-installed"
 mkdir -p "$(dirname "$CROWDSEC_ROLE_FILE")"
 printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
 crowdsec_rules_update > "${TEST_TMP}/rules-success.out"
@@ -382,16 +401,44 @@ assert_eq "$backup_count" "$(find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d \
 assert_eq current "$(_crowdsec_rules_state_value result)" 'current Hub state result'
 grep -Fq 'service was not stopped' "${TEST_TMP}/rules-current.out" \
     || fail 'current Hub update did not report no-service-stop behavior'
+rm -f "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed" \
+    "${CROWDSEC_CONFIG_DIR}/hub/wordpress-installed"
+FAKE_HUB_INDEX_CHANGE=0 crowdsec_rules_update > "${TEST_TMP}/rules-migrate.out"
+MIGRATION_BACKUP=$(awk '/^Backup: / {print $2}' "${TEST_TMP}/rules-migrate.out")
+assert_eq completed "$(cat "${MIGRATION_BACKUP}/status")" \
+    'required collection migration status'
+[[ -f "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed" ]] \
+    || fail 'scheduled update did not install WordPress AppSec collection'
+[[ -f "${CROWDSEC_CONFIG_DIR}/hub/wordpress-installed" ]] \
+    || fail 'scheduled update did not install WordPress behavior collection'
+grep -Fq 'collections install crowdsecurity/appsec-wordpress' "$FAKE_CSCLI_LOG" \
+    || fail 'scheduled update did not dispatch WordPress AppSec installation'
+grep -Fq 'collections install crowdsecurity/wordpress' "$FAKE_CSCLI_LOG" \
+    || fail 'scheduled update did not dispatch WordPress behavior installation'
+if grep -Fq 'collections inspect crowdsecurity/' "$FAKE_CSCLI_LOG"; then
+    fail 'scheduled migration relied on inspect, which succeeds for uninstalled collections'
+fi
+assert_eq updated "$(_crowdsec_rules_state_value result)" \
+    'required collection migration state result'
+
+rm -f "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed"
 set +e
-FAKE_HUB_CONTENT_MISSING=1 FAKE_HUB_INDEX_CHANGE=0 crowdsec_rules_update \
-    > "${TEST_TMP}/rules-content-fail.out" 2> "${TEST_TMP}/rules-content-fail.err"
+FAKE_WORDPRESS_COLLECTION_INSTALL_FAIL=1 FAKE_HUB_INDEX_CHANGE=0 crowdsec_rules_update \
+    > "${TEST_TMP}/rules-migrate-fail.out" 2> "${TEST_TMP}/rules-migrate-fail.err"
 rc=$?
 set -e
-assert_eq 69 "$rc" 'missing required Hub content code'
-assert_eq "$stop_count" "$(grep -Fxc 'stop crowdsec' "$FAKE_SYSTEMCTL_LOG")" \
-    'missing required Hub content service stop count'
-assert_eq failed "$(_crowdsec_rules_state_value result)" \
-    'missing required Hub content state result'
+unset FAKE_WORDPRESS_COLLECTION_INSTALL_FAIL
+assert_eq 75 "$rc" 'failed required collection migration code'
+[[ ! -e "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed" ]] \
+    || fail 'failed required collection migration retained partial content'
+MIGRATION_ROLLBACK=$(awk -F 'Backup: ' '/Backup: / {print $2}' \
+    "${TEST_TMP}/rules-migrate-fail.err")
+assert_eq rolled-back "$(cat "${MIGRATION_ROLLBACK}/status")" \
+    'failed required collection migration rollback status'
+: > "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed"
+stop_count=$(grep -Fxc 'stop crowdsec' "$FAKE_SYSTEMCTL_LOG")
+backup_count=$(find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d \
+    -name '*-crowdsec-rules-*' | wc -l | tr -d ' ')
 index_before=$(cat "${CROWDSEC_CONFIG_DIR}/hub/.index.json")
 set +e
 FAKE_HUB_UPDATE_FAIL=1 crowdsec_rules_update \
@@ -449,6 +496,8 @@ _crowdsec_run_cscli() {
                 'crowdsecurity/nginx,enabled,1.0,,collections' \
                 'crowdsecurity/appsec-virtual-patching,enabled,1.0,,collections' \
                 'crowdsecurity/appsec-generic-rules,enabled,1.0,,collections' \
+                'crowdsecurity/appsec-wordpress,enabled,1.0,,collections' \
+                'crowdsecurity/wordpress,enabled,1.0,,collections' \
                 'crowdsecurity/whitelist-good-actors,enabled,1.0,,collections'
             ;;
         'lapi status') return 0 ;;
@@ -488,6 +537,17 @@ assert_eq completed "$(cat "${REPAIR_BACKUP}/status")" 'successful repair status
 assert_line 'ProtectHome=tmpfs' "$CROWDSEC_SERVICE_FILE" 'repaired service sandbox'
 [[ -f "${CROWDSEC_CONFIG_DIR}/hub/syslog-parser-installed" ]] \
     || fail 'repair did not install the raw log parser'
+
+rm -f "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed"
+: > "$FAKE_CSCLI_LOG"
+FAKE_HUB_INDEX_CHANGE=0 crowdsec_repair > "${TEST_TMP}/repair-hub-content.out"
+[[ -f "${CROWDSEC_CONFIG_DIR}/hub/appsec-wordpress-installed" ]] \
+    || fail 'repair did not reconcile required WordPress AppSec content'
+grep -Fq 'collections install crowdsecurity/appsec-wordpress' "$FAKE_CSCLI_LOG" \
+    || fail 'repair did not dispatch required WordPress AppSec installation'
+grep -Fq 'no migration required' "${TEST_TMP}/repair-hub-content.out" \
+    || fail 'repair did not continue after the independent Hub reconciliation'
+
 repair_count=$(find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d \
     -name '*-crowdsec-repair-*' | wc -l | tr -d ' ')
 crowdsec_repair > "${TEST_TMP}/repair-current.out"

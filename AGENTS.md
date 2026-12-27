@@ -38,6 +38,14 @@ sufficient when the child program implements its own prompts. Composer probes MU
 `composer_version`, which also sets `COMPOSER_ALLOW_SUPERUSER=1`; agents MUST
 NOT invoke the Composer PHAR directly for inventory or verification.
 
+Several behavior tests deliberately inject `SIGINT` or `SIGTERM` into nested
+shells to prove transactional rollback. An automation agent MUST NOT run those
+tests in the controller's own foreground process session: a foreground executor
+can interpret the injected signal as cancellation and terminate the agent
+session. Run each signal-injection test under a new OS session (`setsid`) or
+inside a disposable container, then wait for and inspect that isolated runner.
+Never `source` or `exec` a signal-injection test from the controller shell.
+
 ### Global flag
 
 ```bash
@@ -585,10 +593,12 @@ Default profiles emit bans only; API/webhook sites MUST NOT receive browser
 CAPTCHA. Maintained good-actor content is installed for verified crawlers.
 
 Use `lnmp --yes crowdsec repair` after updating project code on an existing
-managed installation. It reconciles the managed service sandbox and required
-raw-log parser, preserving root-only copies of the service unit, configuration,
-and data. Failure or termination MUST restore all three and service health; an
-unproved restoration MUST be recorded as `rollback-failed`.
+managed installation. It reconciles the managed service sandbox, required
+raw-log parser, and project-required Hub collections. Missing Hub content MUST
+use the locked rule-update transaction before service repair. Each transaction
+preserves root-only copies of the affected service unit, configuration, and
+data. Failure or termination MUST restore the affected state and service
+health; an unproved restoration MUST be recorded as `rollback-failed`.
 
 Use `lnmp --yes crowdsec rules update` for dynamic Hub content. Manual and
 scheduled updates share one non-blocking lock and first refresh only the Hub

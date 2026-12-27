@@ -332,6 +332,8 @@ for collection in \
     crowdsecurity/nginx \
     crowdsecurity/appsec-virtual-patching \
     crowdsecurity/appsec-generic-rules \
+    crowdsecurity/appsec-wordpress \
+    crowdsecurity/wordpress \
     crowdsecurity/whitelist-good-actors; do
     grep -Fq "$collection" /tmp/lnmp-e2e-collections.txt \
         || fail "CrowdSec collection is missing: $collection"
