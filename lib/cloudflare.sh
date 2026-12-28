@@ -12,14 +12,21 @@ CLOUDFLARE_REAL_IP_FILE="${CLOUDFLARE_REAL_IP_FILE:-${LNMP_NGINX_CONF_DIR:-/usr/
 
 _cloudflare_fetch_cidrs() {
     local url="$1" output="$2"
+    local -a curl_args=(
+        -q --proto '=https' --tlsv1.2
+        --fail --silent --show-error --location --max-redirs 2
+        --connect-timeout 5 --max-time 20 --output "$output" "$url"
+    )
     command -v "$CLOUDFLARE_CURL_BIN" >/dev/null 2>&1 || {
         printf 'curl is required for Cloudflare CIDR updates.\n' >&2
         return "$EX_UNAVAILABLE"
     }
+    if timeout --signal=TERM --kill-after=5s 30s \
+            "$CLOUDFLARE_CURL_BIN" "${curl_args[@]}" </dev/null 2>/dev/null; then
+        return 0
+    fi
     timeout --signal=TERM --kill-after=5s 30s \
-        "$CLOUDFLARE_CURL_BIN" -q --proto '=https' --tlsv1.2 \
-        --fail --silent --show-error --location --max-redirs 2 \
-        --connect-timeout 5 --max-time 20 --output "$output" "$url" </dev/null
+        "$CLOUDFLARE_CURL_BIN" --ipv4 "${curl_args[@]}" </dev/null
 }
 
 cloudflare_validate_cidrs() {

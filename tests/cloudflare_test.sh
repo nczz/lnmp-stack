@@ -24,6 +24,8 @@ export CLOUDFLARE_IPS_V6_URL='https://fixtures.invalid/ips-v6'
 export FAKE_V4="${TEST_TMP}/ips-v4"
 export FAKE_V6="${TEST_TMP}/ips-v6"
 export FAKE_NGINX_FAIL_ONCE="${TEST_TMP}/nginx-fail-once"
+export FAKE_CURL_LOG="${TEST_TMP}/curl.log"
+export FAKE_CURL_FAIL_DEFAULT_V6="${TEST_TMP}/curl-fail-default-v6"
 export FAKE_SYSTEMCTL_LOG="${TEST_TMP}/systemctl.log"
 export CLOUDFLARE_PROXY_STATE_DIR="${TEST_TMP}/proxy-state"
 export CLOUDFLARE_PROXY_RULES_FILE="${TEST_TMP}/proxy/cloudflare-proxy.nft"
@@ -127,15 +129,22 @@ exit 0
 EOF
 cat > "$CLOUDFLARE_CURL_BIN" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_CURL_LOG"
 output=''
 url=''
+ipv4=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --ipv4) ipv4=1; shift ;;
         --output) output="$2"; shift 2 ;;
         http*) url="$1"; shift ;;
         *) shift ;;
     esac
 done
+if [[ -f "$FAKE_CURL_FAIL_DEFAULT_V6" && "$url" = *ips-v6 && "$ipv4" -eq 0 ]]; then
+    rm -f "$FAKE_CURL_FAIL_DEFAULT_V6"
+    exit 22
+fi
 case "$url" in
     *ips-v4) cp "$FAKE_V4" "$output" ;;
     *ips-v6) cp "$FAKE_V6" "$output" ;;
@@ -199,8 +208,15 @@ cp "$FAKE_V4" "${TEST_TMP}/base-v4"
 cp "$FAKE_V6" "${TEST_TMP}/base-v6"
 truncate -s -1 "$FAKE_V4"
 truncate -s -1 "$FAKE_V6"
+: > "$FAKE_CURL_FAIL_DEFAULT_V6"
 
 cloudflare_real_ip_update > "${TEST_TMP}/update.out"
+assert_eq 3 "$(wc -l < "$FAKE_CURL_LOG" | tr -d ' ')" \
+    'Cloudflare download attempt count'
+assert_eq 1 "$(awk '/--ipv4/ { count++ } END { print count + 0 }' "$FAKE_CURL_LOG")" \
+    'Cloudflare IPv4 fallback count'
+assert_eq 1 "$(awk '/--ipv4/ && /ips-v6$/ { count++ } END { print count + 0 }' \
+    "$FAKE_CURL_LOG")" 'Cloudflare IPv6-list IPv4 fallback'
 assert_eq 22 "$(grep -c '^set_real_ip_from ' "$CLOUDFLARE_REAL_IP_FILE")" 'trusted range count'
 assert_line 'real_ip_header CF-Connecting-IP;' "$CLOUDFLARE_REAL_IP_FILE" 'real IP header'
 assert_line 'real_ip_recursive off;' "$CLOUDFLARE_REAL_IP_FILE" 'single trusted hop'
