@@ -29,7 +29,7 @@ _lnmp_completion() {
             fi
             ;;
         crowdsec)
-            COMPREPLY=( $(compgen -W "install status inspect rules allow" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "install status inspect repair rules allow capi" -- "${cur}") )
             ;;
         cloudflare)
             COMPREPLY=( $(compgen -W "real-ip aop edge-sync proxy-only" -- "${cur}") )
@@ -74,6 +74,10 @@ _lnmp_completion() {
         allow)
             [[ "${COMP_WORDS[1]}" = "crowdsec" ]] \
                 && COMPREPLY=( $(compgen -W "add" -- "${cur}") )
+            ;;
+        capi)
+            [[ "${COMP_WORDS[1]}" = "crowdsec" ]] \
+                && COMPREPLY=( $(compgen -W "enable disable status" -- "${cur}") )
             ;;
         addons)
             COMPREPLY=( $(compgen -W "install uninstall list" -- "${cur}") )

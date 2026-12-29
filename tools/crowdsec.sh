@@ -23,6 +23,10 @@ Usage:
   lnmp --yes crowdsec rules update
   lnmp crowdsec rules schedule {enable|status|disable}
   lnmp crowdsec allow add <IP-or-CIDR>
+  lnmp --yes crowdsec capi enable [--sharing on|off] [--pull-community on|off]
+                                  [--pull-blocklists on|off]
+  lnmp --yes crowdsec capi disable
+  lnmp crowdsec capi status [--remote]
 
 Install options:
   --role standalone|controller|node   Default: standalone.
@@ -34,6 +38,21 @@ Install options:
   --lapi-url http(s)://IP:port        Required for node; IP literals only.
   --machine-credentials /private/file Required for node; copied, never printed.
   --bouncer-key-file /private/file    Required for node; optional for local LAPI.
+
+Central API (CAPI), off by default and never changed by install or repair:
+  enable      Registers an anonymous machine with api.crowdsec.net (no account)
+              and writes explicit settings. Standalone/controller only.
+              --sharing           Send alert metadata (scenario name/hash, time,
+                                  machine ID, source IP, geolocation). Default: off.
+              --pull-community    Pull the Community Blocklist. Default: on.
+                                  Without --sharing, CrowdSec supplies at most the
+                                  Lite list.
+              --pull-blocklists   Pull console-subscribed blocklists. Default: off.
+  disable     Empties the credentials and turns all three settings off; pulled
+              CAPI/list decisions are removed. The remote registration remains.
+  status      Local settings; --remote also authenticates to the Central API
+              (rate limited; do not poll).
+Custom, tainted, manual, and context console sharing are always off.
 
 Roles:
   standalone  Local log processor, LAPI, AppSec, and Nginx remediation.
@@ -101,6 +120,28 @@ crowdsec_install_command() {
         "${controller_nodes[@]}"
 }
 
+crowdsec_capi_enable_command() {
+    local sharing=off community=on blocklists=off
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --sharing|--pull-community|--pull-blocklists)
+                [[ "${2:-}" = on || "${2:-}" = off ]] \
+                    || die_code "$EX_USAGE" "$1 requires 'on' or 'off'."
+                case "$1" in
+                    --sharing) sharing="$2" ;;
+                    --pull-community) community="$2" ;;
+                    --pull-blocklists) blocklists="$2" ;;
+                esac
+                shift 2
+                ;;
+            --help|-h|help) show_usage; exit 0 ;;
+            *) die_code "$EX_USAGE" "Unknown CrowdSec capi enable option: $1" ;;
+        esac
+    done
+    check_root
+    crowdsec_capi_enable "$sharing" "$community" "$blocklists"
+}
+
 case "${1:-}" in
     install)
         shift
@@ -147,6 +188,32 @@ case "${1:-}" in
                 esac
                 ;;
             *) die_code "$EX_USAGE" 'Usage: lnmp crowdsec rules {update|schedule}' ;;
+        esac
+        ;;
+    capi)
+        shift
+        case "${1:-}" in
+            enable)
+                shift
+                crowdsec_capi_enable_command "$@"
+                ;;
+            disable)
+                [[ $# -eq 1 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec capi disable'
+                check_root
+                crowdsec_capi_disable
+                ;;
+            status)
+                shift
+                case "${1:-}" in
+                    '') crowdsec_capi_status 0 ;;
+                    --remote)
+                        [[ $# -eq 1 ]] || die_code "$EX_USAGE" 'Usage: lnmp crowdsec capi status [--remote]'
+                        crowdsec_capi_status 1
+                        ;;
+                    *) die_code "$EX_USAGE" 'Usage: lnmp crowdsec capi status [--remote]' ;;
+                esac
+                ;;
+            *) die_code "$EX_USAGE" 'Usage: lnmp crowdsec capi {enable|disable|status}' ;;
         esac
         ;;
     allow)

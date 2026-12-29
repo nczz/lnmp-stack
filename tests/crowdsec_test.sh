@@ -306,6 +306,23 @@ if [[ "$*" == *'hub upgrade'* ]]; then
     printf '%s\n' changed > "$CROWDSEC_DATA_DIR/marker"
     if [[ "${FAKE_HUB_FAIL:-0}" = 1 ]]; then exit 1; fi
 fi
+if [[ "$*" == *'capi register -f '* ]]; then
+    [[ "${FAKE_CAPI_REGISTER_FAIL:-0}" != 1 ]] || exit 1
+    target="${*: -1}"
+    [[ "${FAKE_CAPI_REGISTER_EMPTY:-0}" = 1 ]] \
+        || printf '%s\n' 'url: https://api.crowdsec.net/' 'login: fake-machine' \
+            'password: fake-secret' > "$target"
+    exit 0
+fi
+if [[ "$*" == *'capi status'* ]]; then
+    [[ "${FAKE_CAPI_STATUS_FAIL:-0}" != 1 ]] || exit 1
+    printf '%s\n' 'You can successfully interact with Central API (CAPI)'
+    exit 0
+fi
+if [[ "$*" == *'decisions delete'* ]]; then
+    [[ "${FAKE_DECISIONS_DELETE_FAIL:-0}" != 1 ]] || exit 1
+    exit 0
+fi
 if [[ "$*" == *'bouncers add'* ]]; then
     [[ -f "$FAKE_ENGINE_ACTIVE" ]] || exit 69
     printf '%s\n' 'abcdefghijklmnopqrstuvwxyz123456'
@@ -780,5 +797,248 @@ if grep -Fq '_repair_vhost_security_modes' "${REPO_DIR}/tools/crowdsec.sh"; then
 fi
 grep -Fq 'vhost_security_require_ready' "${REPO_DIR}/tools/crowdsec.sh" \
     || fail 'CrowdSec install does not require explicit vhost migration'
+
+# --- Central API: off by default, explicit and individually switchable ---
+assert_line '      sharing: false' "${TEST_TMP}/render/standalone.yaml" 'default sharing off'
+assert_line '        community: false' "${TEST_TMP}/render/standalone.yaml" 'default community pull off'
+assert_line '        blocklists: false' "${TEST_TMP}/render/standalone.yaml" 'default blocklist pull off'
+_crowdsec_render_console "${TEST_TMP}/render/console.yaml"
+for key in share_manual_decisions share_custom share_tainted share_context; do
+    assert_line "${key}: false" "${TEST_TMP}/render/console.yaml" "console ${key} default"
+done
+assert_eq 600 "$(file_mode "${TEST_TMP}/render/console.yaml")" 'console.yaml mode'
+
+CAPI_ORIG_CONFIG="${TEST_TMP}/capi-orig-config.yaml"
+cp "${CROWDSEC_CONFIG_DIR}/config.yaml" "$CAPI_ORIG_CONFIG"
+cp "${TEST_TMP}/render/standalone.yaml" "${CROWDSEC_CONFIG_DIR}/config.yaml"
+_crowdsec_render_console "${CROWDSEC_CONFIG_DIR}/console.yaml"
+: > "${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml"
+printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
+: > "$FAKE_CROWDSEC_ACTIVE"
+: > "$FAKE_ENGINE_ACTIVE"
+CAPI_CONFIG="${CROWDSEC_CONFIG_DIR}/config.yaml"
+CAPI_CREDS="${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml"
+
+crowdsec_capi_status 0 > "${TEST_TMP}/capi-status-off.out"
+assert_line 'Central API registered: no' "${TEST_TMP}/capi-status-off.out" 'unregistered status'
+assert_line 'Sharing signals: off' "${TEST_TMP}/capi-status-off.out" 'sharing status off'
+crowdsec_status > "${TEST_TMP}/status-capi-off.out"
+assert_line 'Central API: not registered' "${TEST_TMP}/status-capi-off.out" 'status reports unregistered'
+
+# Enabling with every switch off is a usage error, not a registration.
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off off off > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'all-off enable rejection code'
+if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail 'all-off enable contacted the Central API'; fi
+
+# Nodes never register.
+printf '%s\n' node > "$CROWDSEC_ROLE_FILE"
+set +e
+crowdsec_capi_enable off on off > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'node capi rejection code'
+printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
+
+# Registration failure leaves every file untouched and no backup behind.
+count_capi_backups() {
+    find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d -name '*-crowdsec-capi-*' | wc -l | tr -d ' '
+}
+cp "$CAPI_CONFIG" "${TEST_TMP}/capi-before.yaml"
+capi_backups_before=$(count_capi_backups)
+set +e
+FAKE_CAPI_REGISTER_FAIL=1 crowdsec_capi_enable off on off > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 75 "$rc" 'failed registration code'
+cmp -s "$CAPI_CONFIG" "${TEST_TMP}/capi-before.yaml" || fail 'failed registration changed config.yaml'
+[[ ! -s "$CAPI_CREDS" ]] || fail 'failed registration wrote credentials'
+set +e
+FAKE_CAPI_REGISTER_EMPTY=1 crowdsec_capi_enable off on off > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 75 "$rc" 'unusable registration code'
+[[ ! -s "$CAPI_CREDS" ]] || fail 'unusable registration wrote credentials'
+assert_eq "$capi_backups_before" "$(count_capi_backups)" 'pre-mutation failure left a backup'
+
+# A held configuration lock blocks Central API changes and repair alike.
+exec 8> "$CROWDSEC_RULES_UPDATE_LOCK_FILE"
+flock -n 8
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off on off > /dev/null 2> "${TEST_TMP}/capi-lock.err"
+rc=$?
+set -e
+assert_eq 75 "$rc" 'capi lock contention code'
+grep -Fq 'already running' "${TEST_TMP}/capi-lock.err" || fail 'capi lock contention not reported'
+if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail 'locked capi enable still registered'; fi
+printf '%s\n' '[Service]' 'ProtectHome=true' > "$CROWDSEC_SERVICE_FILE"
+cp "$CROWDSEC_SERVICE_FILE" "${TEST_TMP}/service-locked.before"
+set +e
+crowdsec_repair > /dev/null 2> "${TEST_TMP}/repair-lock.err"
+rc=$?
+set -e
+flock -u 8
+exec 8>&-
+assert_eq 75 "$rc" 'repair lock contention code'
+grep -Fq 'already running' "${TEST_TMP}/repair-lock.err" || fail 'repair lock contention not reported'
+cmp -s "$CROWDSEC_SERVICE_FILE" "${TEST_TMP}/service-locked.before" \
+    || fail 'locked repair modified the service unit'
+crowdsec_repair > /dev/null
+
+# Post-registration failure rolls the credentials and settings back.
+set +e
+FAKE_CAPI_STATUS_FAIL=1 crowdsec_capi_enable on on on \
+    > "${TEST_TMP}/capi-rollback.out" 2> "${TEST_TMP}/capi-rollback.err"
+rc=$?
+set -e
+assert_eq 75 "$rc" 'capi rollback code'
+cmp -s "$CAPI_CONFIG" "${TEST_TMP}/capi-before.yaml" || fail 'capi rollback left config.yaml changed'
+[[ ! -s "$CAPI_CREDS" ]] || fail 'capi rollback retained credentials'
+CAPI_ROLLBACK=$(awk -F 'Backup: ' '/Backup: / {print $2}' "${TEST_TMP}/capi-rollback.err")
+assert_eq rolled-back "$(cat "${CAPI_ROLLBACK}/status")" 'capi rollback status'
+assert_eq 700 "$(file_mode "$CAPI_ROLLBACK")" 'capi backup directory mode'
+
+# Pull-only: community on, sharing off, console lists off.
+crowdsec_capi_enable off on off > "${TEST_TMP}/capi-pull.out"
+assert_line '      sharing: false' "$CAPI_CONFIG" 'pull-only sharing stays off'
+assert_line '        community: true' "$CAPI_CONFIG" 'pull-only community on'
+assert_line '        blocklists: false' "$CAPI_CONFIG" 'pull-only blocklists off'
+assert_line 'login: fake-machine' "$CAPI_CREDS" 'credentials installed'
+assert_eq 600 "$(file_mode "$CAPI_CREDS")" 'credentials mode'
+assert_eq 1 "$(grep -c '^      pull:$' "$CAPI_CONFIG")" 'single pull block'
+grep -Fq 'Without sharing' "${TEST_TMP}/capi-pull.out" || fail 'Lite-list notice missing'
+for key in share_custom share_tainted; do
+    assert_line "${key}: false" "${CROWDSEC_CONFIG_DIR}/console.yaml" "console ${key} after enable"
+done
+crowdsec_capi_status 0 > "${TEST_TMP}/capi-status-pull.out"
+assert_line 'Central API registered: yes' "${TEST_TMP}/capi-status-pull.out" 'registered status'
+assert_line 'Pull community blocklist: on' "${TEST_TMP}/capi-status-pull.out" 'pull status'
+assert_line 'Sharing signals: off' "${TEST_TMP}/capi-status-pull.out" 'pull-only sharing status'
+
+# Re-enable with sharing: reuses credentials, never registers a second machine.
+: > "$FAKE_CSCLI_LOG"
+crowdsec_capi_enable on on off > "${TEST_TMP}/capi-share.out"
+if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail 'second enable registered another machine'; fi
+assert_line '      sharing: true' "$CAPI_CONFIG" 'sharing enabled'
+grep -Fq 'Sharing sends' "${TEST_TMP}/capi-share.out" || fail 'sharing disclosure missing'
+if grep -Fq 'decisions delete --origin CAPI' "$FAKE_CSCLI_LOG"; then
+    fail 'enable purged community decisions while community pull stays on'
+fi
+
+# Turning pulls off removes only the origins no longer pulled.
+: > "$FAKE_CSCLI_LOG"
+crowdsec_capi_enable on off off > /dev/null
+grep -Fq 'decisions delete --origin CAPI' "$FAKE_CSCLI_LOG" || fail 'community decisions not purged'
+grep -Fq 'decisions delete --origin lists' "$FAKE_CSCLI_LOG" || fail 'list decisions not purged'
+assert_line '        community: false' "$CAPI_CONFIG" 'community pull disabled'
+
+# A failed purge is reported but settings stay applied.
+set +e
+FAKE_DECISIONS_DELETE_FAIL=1 crowdsec_capi_enable on off off > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 75 "$rc" 'failed decision purge code'
+assert_line '        community: false' "$CAPI_CONFIG" 'purge failure keeps settings'
+
+# Disable empties credentials, turns everything off, is idempotent.
+crowdsec_capi_disable > "${TEST_TMP}/capi-disable.out"
+[[ ! -s "$CAPI_CREDS" ]] || fail 'disable retained credentials'
+assert_line '      sharing: false' "$CAPI_CONFIG" 'disable sharing off'
+assert_line '        blocklists: false' "$CAPI_CONFIG" 'disable blocklists off'
+: > "$FAKE_CSCLI_LOG"
+capi_backups_before=$(count_capi_backups)
+crowdsec_capi_disable > "${TEST_TMP}/capi-disable-again.out"
+grep -Fq 'already disabled' "${TEST_TMP}/capi-disable-again.out" || fail 'disable not idempotent'
+assert_eq "$capi_backups_before" "$(count_capi_backups)" 'idempotent disable created a backup'
+if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail 'idempotent disable contacted the Central API'; fi
+
+# A purge that fails after disable committed is repaired by rerunning disable,
+# even though the host already reads as disabled.
+crowdsec_capi_enable on on on > /dev/null
+set +e
+FAKE_DECISIONS_DELETE_FAIL=1 crowdsec_capi_disable > /dev/null 2> "${TEST_TMP}/capi-disable-purge.err"
+rc=$?
+set -e
+assert_eq 75 "$rc" 'failed disable purge code'
+[[ ! -s "$CAPI_CREDS" ]] || fail 'failed disable purge retained credentials'
+grep -Fq 'rerun' "${TEST_TMP}/capi-disable-purge.err" || fail 'failed disable purge gave no retry hint'
+: > "$FAKE_CSCLI_LOG"
+crowdsec_capi_disable > "${TEST_TMP}/capi-disable-retry.out"
+grep -Fq 'decisions delete --origin CAPI' "$FAKE_CSCLI_LOG" \
+    || fail 'disable retry did not purge community decisions'
+grep -Fq 'decisions delete --origin lists' "$FAKE_CSCLI_LOG" \
+    || fail 'disable retry did not purge list decisions'
+
+# Hosts installed before explicit settings existed: keys absent, upstream
+# defaults (on) would apply once registered, so status must say so, and enable
+# must write explicit values without duplicating the block.
+awk '!/^      pull:$/ && !/^        (community|blocklists):/ && !/^      sharing:/' \
+    "$CAPI_CONFIG" > "${TEST_TMP}/legacy.yaml"
+cp "${TEST_TMP}/legacy.yaml" "$CAPI_CONFIG"
+crowdsec_capi_status 0 > "${TEST_TMP}/capi-status-legacy.out"
+assert_line 'Sharing signals: default(on)' "${TEST_TMP}/capi-status-legacy.out" 'legacy sharing default'
+crowdsec_capi_enable off on off > /dev/null
+assert_line '      sharing: false' "$CAPI_CONFIG" 'legacy enable sharing explicit'
+assert_line '        community: true' "$CAPI_CONFIG" 'legacy enable community explicit'
+assert_eq 1 "$(grep -c '^    online_client:$' "$CAPI_CONFIG")" 'legacy enable single online_client'
+crowdsec_capi_disable > /dev/null
+
+# repair and rules update must preserve a registered, non-default configuration
+# byte for byte and never contact the Central API, even when they roll back.
+crowdsec_capi_enable on off on > /dev/null
+CAPI_CONSOLE="${CROWDSEC_CONFIG_DIR}/console.yaml"
+for file in config.yaml console.yaml online_api_credentials.yaml; do
+    cp "${CROWDSEC_CONFIG_DIR}/${file}" "${TEST_TMP}/preserve.${file}"
+done
+: > "$FAKE_CSCLI_LOG"
+crowdsec_rules_update > /dev/null
+printf '%s\n' '[Service]' 'ProtectHome=true' > "$CROWDSEC_SERVICE_FILE"
+crowdsec_repair > /dev/null
+set +e
+FAKE_HUB_FAIL=1 crowdsec_rules_update > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 75 "$rc" 'rolled-back rules update code'
+if grep -Fq 'capi ' "$FAKE_CSCLI_LOG"; then fail 'repair or rules update touched the Central API'; fi
+for file in config.yaml console.yaml online_api_credentials.yaml; do
+    cmp -s "${CROWDSEC_CONFIG_DIR}/${file}" "${TEST_TMP}/preserve.${file}" \
+        || fail "repair or rules update changed ${file}"
+done
+[[ -s "$CAPI_CREDS" && -f "$CAPI_CONSOLE" ]] || fail 'registered state was lost'
+crowdsec_capi_disable > /dev/null
+
+# An unprivileged reader must not be told "not registered" about credentials it
+# cannot open. Root reads everything, so this only runs in non-root CI jobs.
+if [[ $(id -u) -ne 0 ]]; then
+    crowdsec_capi_enable off on off > /dev/null
+    chmod 000 "$CAPI_CREDS"
+    assert_eq unknown "$(_crowdsec_capi_registration_state)" 'unreadable credentials state'
+    set +e
+    crowdsec_capi_status 1 > /dev/null 2>&1
+    rc=$?
+    set -e
+    assert_eq 69 "$rc" 'unreadable remote status code'
+    chmod 600 "$CAPI_CREDS"
+    crowdsec_capi_disable > /dev/null
+fi
+
+# CLI surface: invalid switch values fail before any root check or mutation.
+set +e
+env LNMP_ASSUME_YES=1 bash "${REPO_DIR}/tools/crowdsec.sh" capi enable --sharing maybe \
+    > "${TEST_TMP}/cli-capi-bad.out" 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'CLI invalid capi value code'
+set +e
+env LNMP_ASSUME_YES=1 bash "${REPO_DIR}/tools/crowdsec.sh" capi bogus \
+    > "${TEST_TMP}/cli-capi-bogus.out" 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'CLI unknown capi subcommand code'
+cp "$CAPI_ORIG_CONFIG" "$CAPI_CONFIG"
 
 echo 'crowdsec core behavior tests passed'

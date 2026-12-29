@@ -154,6 +154,10 @@ EOF
     console_path: ${CROWDSEC_CONFIG_DIR}/console.yaml
     online_client:
       credentials_path: ${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml
+      pull:
+        community: false
+        blocklists: false
+      sharing: false
     trusted_ips:
       - 127.0.0.1
       - ::1
@@ -176,6 +180,18 @@ _crowdsec_render_service() {
         -e "s|{{CONFIG_DIR}}|${CROWDSEC_CONFIG_DIR}|g" \
         -e "s|{{DATA_DIR}}|${CROWDSEC_DATA_DIR}|g" \
         "${cur_dir}/conf/crowdsec/crowdsec.service" > "$output"
+}
+
+# Console sharing options are written explicitly so an upstream default change
+# or a later manual registration cannot start exporting alerts implicitly.
+_crowdsec_render_console() {
+    local output="$1"
+    printf '%s\n' \
+        'share_manual_decisions: false' \
+        'share_custom: false' \
+        'share_tainted: false' \
+        'share_context: false' > "$output" || return 1
+    chmod 0600 "$output"
 }
 
 _crowdsec_run_cscli() {
@@ -294,10 +310,11 @@ _crowdsec_install_engine_files() {
     install -m 0755 "${release_dir}/cmd/crowdsec-cli/cscli" "$CSCLI_BIN" || return 1
 
     cp -a "${release_dir}/config/patterns" "$CROWDSEC_CONFIG_DIR/" || return 1
-    for file in simulation.yaml console.yaml online_api_credentials.yaml; do
+    for file in simulation.yaml online_api_credentials.yaml; do
         install -m 0600 "${release_dir}/config/${file}" "${CROWDSEC_CONFIG_DIR}/${file}" \
             || return 1
     done
+    _crowdsec_render_console "${CROWDSEC_CONFIG_DIR}/console.yaml" || return 1
     install -m 0644 "${cur_dir}/conf/crowdsec/profiles.yaml" \
         "${CROWDSEC_CONFIG_DIR}/profiles.yaml" || return 1
     install -m 0644 "${cur_dir}/conf/crowdsec/nginx.yaml" \
@@ -889,6 +906,26 @@ _crowdsec_validate_required_hub_content() {
     return "$EX_UNAVAILABLE"
 }
 
+# Take the non-blocking lock shared by every transaction that rewrites the
+# CrowdSec configuration tree (rule update, repair, Central API change). The
+# descriptor stays open in the calling subshell until it exits.
+_crowdsec_config_lock() {
+    local busy_message="$1" lock_dir
+    command -v flock >/dev/null 2>&1 || {
+        printf 'flock is required for CrowdSec configuration transactions.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    lock_dir=$(dirname "$CROWDSEC_RULES_UPDATE_LOCK_FILE") || return 1
+    [[ ! -e "$lock_dir" || -d "$lock_dir" && ! -L "$lock_dir" ]] \
+        || return "$EX_UNAVAILABLE"
+    install -d -m 0755 "$lock_dir" || return 1
+    exec 9> "$CROWDSEC_RULES_UPDATE_LOCK_FILE" || return 1
+    flock -n 9 || {
+        printf '%s\n' "$busy_message" >&2
+        return "$EX_TEMPFAIL"
+    }
+}
+
 _crowdsec_rules_state_value() {
     local key="$1"
     [[ -r "$CROWDSEC_RULES_UPDATE_STATE_FILE" ]] || return 1
@@ -998,15 +1035,9 @@ crowdsec_rules_update() (
         printf 'flock and sha256sum are required for CrowdSec rule updates.\n' >&2
         return "$EX_UNAVAILABLE"
     }
+    _crowdsec_config_lock 'Another CrowdSec rule update is already running.' \
+        || return $?
     lock_dir=$(dirname "$CROWDSEC_RULES_UPDATE_LOCK_FILE") || return 1
-    [[ ! -e "$lock_dir" || -d "$lock_dir" && ! -L "$lock_dir" ]] \
-        || return "$EX_UNAVAILABLE"
-    install -d -m 0755 "$lock_dir" || return 1
-    exec 9> "$CROWDSEC_RULES_UPDATE_LOCK_FILE" || return 1
-    flock -n 9 || {
-        printf 'Another CrowdSec rule update is already running.\n' >&2
-        return "$EX_TEMPFAIL"
-    }
 
     [[ -x "$CSCLI_BIN" && -x "$CROWDSEC_BIN" \
         && -f "${CROWDSEC_CONFIG_DIR}/config.yaml" \
@@ -1164,6 +1195,15 @@ crowdsec_repair() (
     if ! _crowdsec_validate_required_hub_content >/dev/null 2>&1; then
         crowdsec_rules_update || return $?
     fi
+
+    # Taken after the nested rule update (which holds the same lock itself) and
+    # held through commit or rollback, so a Central API change cannot be
+    # overwritten by this transaction's older backup.
+    _crowdsec_config_lock \
+        'A CrowdSec rule update or Central API change is already running.' \
+        || return $?
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_UNAVAILABLE"
+    _crowdsec_run_cscli lapi status >/dev/null || return "$EX_UNAVAILABLE"
 
     candidate=$(mktemp "${CROWDSEC_SERVICE_FILE}.repair.XXXXXX") || return 1
     _crowdsec_render_service "$candidate" || return 1
@@ -1372,10 +1412,322 @@ PY
     _crowdsec_run_cscli allowlists add lnmp-good-actors "$value"
 }
 
+# Print config.yaml with its managed online_client block carrying explicit
+# pull/sharing values. Fails (exit 3) when the credentials_path anchor is absent.
+_crowdsec_render_online_client() {
+    local config_file="$1" community="$2" blocklists="$3" sharing="$4"
+    awk -v community="$community" -v blocklists="$blocklists" -v sharing="$sharing" '
+        function flag(value) { return value == "on" ? "true" : "false" }
+        /^    online_client:[[:space:]]*$/ { inblock = 1; print; next }
+        inblock && /^      / {
+            if ($0 ~ /^      pull:[[:space:]]*$/) { skip = 1; next }
+            if ($0 ~ /^      sharing:/) { next }
+            if (skip && $0 ~ /^        /) { next }
+            skip = 0
+            print
+            if ($0 ~ /^      credentials_path:/) {
+                print "      pull:"
+                print "        community: " flag(community)
+                print "        blocklists: " flag(blocklists)
+                print "      sharing: " flag(sharing)
+                emitted = 1
+            }
+            next
+        }
+        { inblock = 0; skip = 0; print }
+        END { exit emitted ? 0 : 3 }
+    ' "$config_file"
+}
+
+# on/off for an explicit online_client key; default(on) when unset, because
+# upstream enables pull and sharing for any registered engine.
+_crowdsec_online_setting() {
+    local key="$1" value
+    [[ -r "${CROWDSEC_CONFIG_DIR}/config.yaml" ]] || { printf 'unknown\n'; return 0; }
+    value=$(awk -v key="$key" '
+        /^    online_client:[[:space:]]*$/ { inblock = 1; next }
+        inblock && !/^      / { inblock = 0 }
+        inblock && key == "sharing" && /^      sharing:/ { print $2; exit }
+        inblock && key != "sharing" && $0 ~ ("^        " key ":") { print $2; exit }
+    ' "${CROWDSEC_CONFIG_DIR}/config.yaml") || value=unknown
+    case "$value" in
+        true) printf 'on\n' ;;
+        false) printf 'off\n' ;;
+        '') printf 'default(on)\n' ;;
+        *) printf 'unknown\n' ;;
+    esac
+}
+
+_crowdsec_console_setting() {
+    local key="$1" value
+    [[ -r "${CROWDSEC_CONFIG_DIR}/console.yaml" ]] || { printf 'unknown\n'; return 0; }
+    value=$(awk -v key="$key" '$1 == key ":" { print $2; exit }' \
+        "${CROWDSEC_CONFIG_DIR}/console.yaml") || value=unknown
+    case "$value" in
+        true) printf 'on\n' ;;
+        false) printf 'off\n' ;;
+        '') printf 'default\n' ;;
+        *) printf 'unknown\n' ;;
+    esac
+}
+
+_crowdsec_capi_registered() {
+    local file="${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml"
+    [[ -s "$file" && ! -L "$file" ]] \
+        && grep -q '^login:' "$file" \
+        && grep -q '^password:' "$file" \
+        && grep -q '^url:' "$file"
+}
+
+# yes, no, or unknown. The managed files are root-only, so an unprivileged
+# reader must not be told "no" about credentials it cannot open.
+_crowdsec_capi_registration_state() {
+    local file="${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml"
+    if [[ -e "$file" && ! -r "$file" ]]; then
+        printf 'unknown\n'
+    elif _crowdsec_capi_registered; then
+        printf 'yes\n'
+    else
+        printf 'no\n'
+    fi
+}
+
+_crowdsec_capi_restore() {
+    local backup_dir="$1" file
+    for file in config.yaml console.yaml online_api_credentials.yaml; do
+        cat -- "${backup_dir}/${file}" > "${CROWDSEC_CONFIG_DIR}/${file}" || return 1
+        chmod 0600 "${CROWDSEC_CONFIG_DIR}/${file}" || return 1
+    done
+    "$CROWDSEC_BIN" -c "${CROWDSEC_CONFIG_DIR}/config.yaml" -t -error \
+        && "$CROWDSEC_SYSTEMCTL" restart crowdsec \
+        && "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec \
+        && _crowdsec_run_cscli lapi status >/dev/null
+}
+
+# _crowdsec_capi_apply enable|disable SHARING COMMUNITY BLOCKLISTS
+# One transaction for Central API registration and explicit sharing/pull
+# settings. Registration writes to a private temporary file first; a failure
+# after the live files change restores all three from a root-only backup, so no
+# credentials survive a rolled-back run. The remote machine entry cannot be
+# deleted by the client.
+_crowdsec_capi_apply() (
+    local mode="$1" sharing="$2" community="$3" blocklists="$4"
+    local config_file="${CROWDSEC_CONFIG_DIR}/config.yaml"
+    local console_file="${CROWDSEC_CONFIG_DIR}/console.yaml"
+    local cred_file="${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml"
+    local role='' backup_dir='' work_dir='' file
+    local was_registered=0 mutation_started=0 committed=0 purge_rc=0 already_disabled=0
+
+    # shellcheck disable=SC2329  # Invoked indirectly by the EXIT trap.
+    _crowdsec_capi_exit() {
+        local exit_code=$?
+        trap - EXIT
+        trap '' INT TERM
+        if (( mutation_started == 0 && committed == 0 )) && [[ -n "$backup_dir" ]]; then
+            rm -rf -- "$backup_dir"
+        fi
+        if (( mutation_started != 0 && committed == 0 )); then
+            if _crowdsec_capi_restore "$backup_dir"; then
+                printf 'rolled-back\n' > "${backup_dir}/status"
+                printf 'CrowdSec Central API change failed and was rolled back. Backup: %s\n' \
+                    "$backup_dir" >&2
+            else
+                printf 'rollback-failed\n' > "${backup_dir}/status"
+                printf 'CrowdSec Central API rollback failed. Backup: %s\n' "$backup_dir" >&2
+                exit_code=$EX_TEMPFAIL
+            fi
+            chmod 0600 "${backup_dir}/status"
+        fi
+        [[ -z "$work_dir" ]] || rm -rf -- "$work_dir"
+        exit "$exit_code"
+    }
+    trap _crowdsec_capi_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    [[ -x "$CSCLI_BIN" && -x "$CROWDSEC_BIN" \
+        && ! -L "$CROWDSEC_CONFIG_DIR" \
+        && -f "$config_file" && ! -L "$config_file" \
+        && -f "$console_file" && ! -L "$console_file" \
+        && -f "$cred_file" && ! -L "$cred_file" \
+        && -f "$CROWDSEC_ROLE_FILE" && ! -L "$CROWDSEC_ROLE_FILE" ]] \
+        || return "$EX_UNAVAILABLE"
+    IFS= read -r role < "$CROWDSEC_ROLE_FILE"
+    crowdsec_validate_role "$role" >/dev/null 2>&1 || {
+        printf 'CrowdSec managed role state is invalid.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    if [[ "$role" = node ]]; then
+        printf 'The Central API is configured on standalone or controller hosts only; nodes consume controller decisions.\n' >&2
+        return "$EX_USAGE"
+    fi
+    grep -q '^    online_client:[[:space:]]*$' "$config_file" || {
+        printf 'CrowdSec config.yaml has no managed online_client block.\n' >&2
+        return "$EX_UNAVAILABLE"
+    }
+    # Shared with rule update and repair: all three rewrite the config tree.
+    _crowdsec_config_lock \
+        'A CrowdSec rule update, repair, or Central API change is already running.' \
+        || return $?
+    "$CROWDSEC_BIN" -c "$config_file" -t -error || return "$EX_UNAVAILABLE"
+    "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_UNAVAILABLE"
+    _crowdsec_run_cscli lapi status >/dev/null || return "$EX_UNAVAILABLE"
+
+    if _crowdsec_capi_registered; then was_registered=1; fi
+    if [[ "$mode" = disable ]] && (( was_registered == 0 )) \
+            && [[ "$(_crowdsec_online_setting sharing)" = off \
+                && "$(_crowdsec_online_setting community)" = off \
+                && "$(_crowdsec_online_setting blocklists)" = off ]]; then
+        already_disabled=1
+    fi
+
+    if (( already_disabled == 0 )); then
+        work_dir=$(mktemp -d) || return 1
+        chmod 0700 "$work_dir" || return 1
+    fi
+    if (( already_disabled == 0 )) && [[ "$mode" = enable ]] && (( was_registered == 0 )); then
+        _crowdsec_run_cscli capi register -f "${work_dir}/credentials.yaml" >/dev/null \
+            || return "$EX_TEMPFAIL"
+        if ! { [[ -s "${work_dir}/credentials.yaml" ]] \
+                && grep -q '^login:' "${work_dir}/credentials.yaml" \
+                && grep -q '^password:' "${work_dir}/credentials.yaml" \
+                && grep -q '^url:' "${work_dir}/credentials.yaml"; }; then
+            printf 'Central API registration returned unusable credentials.\n' >&2
+            return "$EX_TEMPFAIL"
+        fi
+    fi
+    if (( already_disabled == 0 )); then
+        _crowdsec_render_online_client "$config_file" "$community" "$blocklists" "$sharing" \
+            > "${work_dir}/config.yaml" || return "$EX_UNAVAILABLE"
+        _crowdsec_render_console "${work_dir}/console.yaml" || return 1
+
+        # The backup exists only once every candidate is ready; the exit trap
+        # removes it again if the run ends before any live file changes.
+        install -d -m 0700 "$CROWDSEC_BACKUP_ROOT" || return 1
+        backup_dir=$(mktemp -d "${CROWDSEC_BACKUP_ROOT}/$(date +%Y%m%d%H%M%S)-crowdsec-capi-XXXXXX") \
+            || return 1
+        chmod 0700 "$backup_dir" || return 1
+        printf 'pending\n' > "${backup_dir}/status" || return 1
+        chmod 0600 "${backup_dir}/status" || return 1
+        for file in config.yaml console.yaml online_api_credentials.yaml; do
+            cp -p -- "${CROWDSEC_CONFIG_DIR}/${file}" "${backup_dir}/${file}" || return 1
+        done
+
+        mutation_started=1
+        cat -- "${work_dir}/config.yaml" > "$config_file" || return 1
+        cat -- "${work_dir}/console.yaml" > "$console_file" || return 1
+        if [[ "$mode" = disable ]]; then
+            : > "$cred_file" || return 1
+        elif [[ -s "${work_dir}/credentials.yaml" ]]; then
+            cat -- "${work_dir}/credentials.yaml" > "$cred_file" || return 1
+        fi
+        chmod 0600 "$config_file" "$console_file" "$cred_file" || return 1
+        "$CROWDSEC_BIN" -c "$config_file" -t -error || return "$EX_TEMPFAIL"
+        "$CROWDSEC_SYSTEMCTL" restart crowdsec || return "$EX_TEMPFAIL"
+        "$CROWDSEC_SYSTEMCTL" is-active --quiet crowdsec || return "$EX_TEMPFAIL"
+        _crowdsec_run_cscli lapi status >/dev/null || return "$EX_TEMPFAIL"
+        if [[ "$mode" = enable ]]; then
+            _crowdsec_run_cscli capi status >/dev/null || return "$EX_TEMPFAIL"
+        fi
+        printf 'completed\n' > "${backup_dir}/status" || return 1
+        chmod 0600 "${backup_dir}/status" || return 1
+    fi
+    committed=1
+
+    # Already-pulled decisions stay enforced until they expire. Remove the
+    # origins whose pull is off. `disable` always attempts both, including on
+    # an already-disabled host, so a purge that failed after the settings
+    # committed is repaired by simply rerunning the command.
+    if (( was_registered != 0 )) || [[ "$mode" = disable ]]; then
+        if [[ "$community" = off ]]; then
+            _crowdsec_run_cscli decisions delete --origin CAPI >/dev/null || purge_rc=$EX_TEMPFAIL
+        fi
+        if [[ "$blocklists" = off ]]; then
+            _crowdsec_run_cscli decisions delete --origin lists >/dev/null || purge_rc=$EX_TEMPFAIL
+        fi
+    fi
+    if (( already_disabled != 0 )); then
+        if (( purge_rc != 0 )); then
+            printf 'Removing previously pulled decisions failed; rerun this command.\n' >&2
+            return "$purge_rc"
+        fi
+        printf 'CrowdSec Central API is already disabled; pulled decisions were cleared.\n'
+        return 0
+    fi
+    printf 'CrowdSec Central API %sd: sharing=%s pull-community=%s pull-blocklists=%s.\n' \
+        "$mode" "$sharing" "$community" "$blocklists"
+    printf 'Backup: %s\n' "$backup_dir"
+    if [[ "$mode" = enable ]]; then
+        printf 'The remote machine registration cannot be deleted by this tool.\n'
+        printf 'Community decisions arrive after the first Central API pull, not immediately.\n'
+        if [[ "$sharing" = on ]]; then
+            printf 'Sharing sends scenario name/hash, timestamp, machine ID, source IP and geolocation.\n'
+            printf 'Confirm Nginx logs real client IPs (behind Cloudflare: lnmp cloudflare real-ip update).\n'
+        else
+            printf 'Without sharing, CrowdSec provides at most the Lite community list.\n'
+        fi
+    else
+        printf 'Credentials were removed from the active configuration; the backup retains them.\n'
+    fi
+    if (( purge_rc != 0 )); then
+        printf 'Settings applied, but removing previously pulled decisions failed; rerun this command.\n' >&2
+        return "$purge_rc"
+    fi
+)
+
+crowdsec_capi_enable() {
+    local sharing="$1" community="$2" blocklists="$3"
+    if [[ "$sharing" = off && "$community" = off && "$blocklists" = off ]]; then
+        printf 'Every Central API setting is off; use "lnmp crowdsec capi disable".\n' >&2
+        return "$EX_USAGE"
+    fi
+    _crowdsec_capi_apply enable "$sharing" "$community" "$blocklists"
+}
+
+crowdsec_capi_disable() {
+    _crowdsec_capi_apply disable off off off
+}
+
+# crowdsec_capi_status [remote]: local state only unless remote=1, because
+# `cscli capi status` authenticates against the rate-limited Central API.
+crowdsec_capi_status() {
+    local remote="${1:-0}" role=uninstalled registered
+    [[ -r "$CROWDSEC_ROLE_FILE" ]] && IFS= read -r role < "$CROWDSEC_ROLE_FILE"
+    registered=$(_crowdsec_capi_registration_state)
+    printf 'Role: %s\n' "$role"
+    printf 'Central API registered: %s\n' "$registered"
+    printf 'Sharing signals: %s\n' "$(_crowdsec_online_setting sharing)"
+    printf 'Pull community blocklist: %s\n' "$(_crowdsec_online_setting community)"
+    printf 'Pull console blocklists: %s\n' "$(_crowdsec_online_setting blocklists)"
+    printf 'Share custom scenarios: %s\n' "$(_crowdsec_console_setting share_custom)"
+    printf 'Share tainted scenarios: %s\n' "$(_crowdsec_console_setting share_tainted)"
+    if [[ "$remote" = 1 ]]; then
+        if [[ "$registered" = unknown ]]; then
+            printf 'Managed CrowdSec files are root-only; rerun as root.\n' >&2
+            return "$EX_UNAVAILABLE"
+        fi
+        if [[ "$registered" != yes ]]; then
+            printf 'Not registered; no Central API contact is configured.\n'
+            return 0
+        fi
+        printf 'Contacting the Central API (rate limited; do not poll):\n'
+        _crowdsec_run_cscli capi status || return "$EX_TEMPFAIL"
+    fi
+}
+
 crowdsec_status() {
     local role=uninstalled
     [[ -r "$CROWDSEC_ROLE_FILE" ]] && role=$(cat "$CROWDSEC_ROLE_FILE")
     printf 'Role: %s\n' "$role"
+    case "$(_crowdsec_capi_registration_state)" in
+        yes)
+            printf 'Central API: registered (sharing=%s pull-community=%s pull-blocklists=%s)\n' \
+                "$(_crowdsec_online_setting sharing)" "$(_crowdsec_online_setting community)" \
+                "$(_crowdsec_online_setting blocklists)"
+            ;;
+        unknown) printf 'Central API: unknown (managed files are root-only)\n' ;;
+        *) printf 'Central API: not registered\n' ;;
+    esac
     printf 'Engine: '
     "$CROWDSEC_BIN" -version 2>/dev/null | head -n 1 || printf 'unavailable\n'
     printf 'CrowdSec service: '

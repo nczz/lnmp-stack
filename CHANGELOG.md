@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### Optional CrowdSec Central API
+
+- Add `lnmp crowdsec capi enable|disable|status` for opt-in CrowdSec Central
+  API registration and Community Blocklist use. Sharing signals, pulling the
+  Community Blocklist, and pulling console blocklists are separate switches.
+- Keep the feature off by default: fresh installs write explicit disabled
+  `online_client` and `console.yaml` values, and install, repair, and rule
+  updates never register or change Central API settings.
+- Apply each change as a locked, root-only backed-up transaction that restores
+  configuration and credentials when restart or authentication fails, and
+  remove already-pulled decisions when a pull is turned off.
+
 ## v1.7.60 — 2026-12-27
 
 ### Additive WordPress CrowdSec Protection

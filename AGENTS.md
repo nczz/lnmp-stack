@@ -623,6 +623,32 @@ Use `lnmp --yes crowdsec allow add <IP-or-CIDR>` on a standalone host or
 controller for immediate operator allowlists; nodes consume controller state
 and reject local allowlist mutation.
 
+The CrowdSec Central API (Community Blocklist) is opt-in and off by default.
+Agents MUST NOT run `lnmp crowdsec capi enable`, or edit `online_client`,
+`console.yaml`, or `online_api_credentials.yaml`, unless the operator
+explicitly authorized it for that host. `install`, `repair`, and
+`rules update` never register or change Central API settings.
+
+```bash
+lnmp --yes crowdsec capi enable [--sharing on|off] [--pull-community on|off] \
+  [--pull-blocklists on|off]       # defaults: off, on, off
+lnmp --yes crowdsec capi disable
+lnmp crowdsec capi status          # local files only
+lnmp crowdsec capi status --remote # authenticates to CAPI; never poll
+```
+
+`enable` registers an anonymous machine (no account), is valid only on
+standalone and controller roles (a node exits `64`), and rewrites all three
+switches each run. `--sharing on` exports alert metadata (scenario name/hash,
+time, machine ID, source IP, geolocation) to a third party: obtain the
+operator's decision and report which switches were set. Before sharing on a
+host behind a CDN or proxy, verify real-IP handling. Registration cannot be
+undone remotely. Exit `75` means the registration, restart, or authentication
+step failed and the transaction was rolled back (or a decision purge must be
+rerun); the printed backup holds the pre-change files. Never loop
+`capi status --remote`: free accounts are blocked for an hour after repeated
+logins.
+
 ---
 
 ## 10. Human compatibility (unchanged)

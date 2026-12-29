@@ -763,6 +763,59 @@ without exposing hosted application trees.
 The official engine release pin is currently x86_64; other architectures stop
 with exit 69 rather than installing an unreviewed build.
 
+### CrowdSec Central API and Community Blocklist (Optional, off by default)
+
+Install and repair never contact the CrowdSec Central API (CAPI). A fresh
+install writes `sharing: false`, `pull.community: false`, and
+`pull.blocklists: false` plus all four console sharing options as `false`, so
+neither upstream defaults nor a later manual registration can export data
+implicitly. Decisions come only from local detection until you opt in.
+
+```bash
+lnmp --yes crowdsec capi enable                       # pull Community list, share nothing
+lnmp --yes crowdsec capi enable --sharing on          # also contribute signals
+lnmp --yes crowdsec capi enable --pull-community off --sharing on
+lnmp --yes crowdsec capi enable --pull-blocklists on  # also console-subscribed lists
+lnmp --yes crowdsec capi disable
+lnmp crowdsec capi status [--remote]
+```
+
+`enable` registers an anonymous machine with `api.crowdsec.net`. No CrowdSec
+account, email, or Console enrollment is involved. It is valid on standalone
+and controller hosts; nodes consume the controller's decisions. The three
+switches are independent. An omitted switch takes its default (`--sharing off`,
+`--pull-community on`, `--pull-blocklists off`); re-running `enable` rewrites
+all three, so it is also how you change them.
+
+What each switch means:
+
+|Switch|Effect|
+|---|---|
+|`--sharing on`|Sends alert metadata: scenario name and hash, timestamp, machine ID, source IP and geolocation. Also reveals the enabled scenario list at login, which identifies hosted software such as WordPress.|
+|`--pull-community on`|Pulls the Community Blocklist. Size depends on CrowdSec's tier: about 3,000 IPs (Lite) for engines that do not contribute, 15,000 (Community) for regular contributors, up to 60,000 for paid plans. Without `--sharing on` expect the Lite list.|
+|`--pull-blocklists on`|Pulls blocklists subscribed in a CrowdSec Console account.|
+
+Custom, tainted, manual, and context sharing stay off regardless of the
+switches. Pulled IPs are banned with HTTP 403 on `managed`, `api`, and
+`webhook` vhosts, with no CAPTCHA fallback; shared NAT or cloud egress
+addresses can be caught. Add known callbacks and offices first with
+`lnmp --yes crowdsec allow add`. Behind Cloudflare or another proxy, run
+`lnmp --yes cloudflare real-ip update` before sharing so signals and bans use
+visitor addresses. Roll out to a few hosts and review `cscli decisions list`
+and Nginx 403s before widening.
+
+Each change is a transaction: it validates the engine, takes the rule-update
+lock, backs up the three affected files root-only under `/var/backups/lnmp/`,
+restarts CrowdSec, and requires LAPI and (for `enable`) Central API
+authentication. Failure or termination restores the files and proves service
+health. The client cannot delete the remote machine record; `disable` removes
+the local credentials and the pulled decisions (`CAPI` and `lists` origins),
+and the backup keeps the old credentials. `capi status` without `--remote`
+reads local files only because `cscli capi status` authenticates against a
+rate-limited API and must not be polled. Hosts installed by an earlier release
+have no explicit keys, so `status` shows `default(on)` until `enable` or
+`disable` writes them. That state is harmless while unregistered.
+
 ## Cloudflare Edge Integration (Optional)
 
 Cloudflare is not required. Without it, local CrowdSec, per-vhost modes,
