@@ -800,7 +800,14 @@ What each switch means:
 |---|---|
 |`--sharing on`|Sends alert metadata: scenario name and hash, timestamp, machine ID, source IP and geolocation. Also reveals the enabled scenario list at login, which identifies hosted software such as WordPress.|
 |`--pull-community on`|Pulls the Community Blocklist. Size depends on CrowdSec's tier: about 3,000 IPs (Lite) for engines that do not contribute, 15,000 (Community) for regular contributors, up to 60,000 for paid plans. Without `--sharing on` expect the Lite list.|
-|`--pull-blocklists on`|Pulls blocklists subscribed in a CrowdSec Console account.|
+|`--pull-blocklists on`|Pulls blocklists subscribed in a CrowdSec Console account. Each list declares its own decision scope.|
+
+The Community Blocklist consists of individual IP addresses. CrowdSec's
+documentation describes it as a list of malicious IPs and sizes each tier in
+IPs; it does not describe ASN or country entries. The pinned Nginx bouncer
+enforces only decisions with scope `ip` or `range` and skips any other scope
+with a warning, so an ASN or country decision could not block traffic here
+even if one were delivered.
 
 Custom, tainted, manual, and context sharing stay off regardless of the
 switches. Pulled IPs are banned with HTTP 403 on `managed`, `api`, and

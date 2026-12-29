@@ -46,6 +46,24 @@ session. Run each signal-injection test under a new OS session (`setsid`) or
 inside a disposable container, then wait for and inspect that isolated runner.
 Never `source` or `exec` a signal-injection test from the controller shell.
 
+The signal-injection tests are `tests/crowdsec_test.sh` and
+`tests/security_wordpress_test.sh`. Every other agent-run check follows the
+same rules, so one session never ends mid-task:
+
+- Run the whole `tests/*_test.sh` suite, ShellCheck, and the Ubuntu matrix in a
+  disposable container (`docker run --rm`, repository mounted read-only and
+  copied inside), never in the controller shell. Inside the container, start
+  each signal-injection test with `setsid bash tests/<name>_test.sh`.
+- `tests/crowdsec_test.sh` needs `flock` and exits `69` on macOS; run it in
+  the Ubuntu container instead of treating that exit as a product failure.
+  `tests/ubuntu_compatibility_test.sh` requires `EXPECTED_UBUNTU`.
+- Start any command expected to run longer than about one minute in the
+  background and wait on that job, or use the remote watcher for remote state
+  (`gh run watch <id> --exit-status`). Never poll with `sleep` loops,
+  `pgrep`, or repeated status calls.
+- Send no `kill`, `pkill`, or signal to a process this session did not start.
+  Clean up only the containers and temporary files you created.
+
 ### Global flag
 
 ```bash
@@ -662,3 +680,36 @@ interactively exactly as before. The non-interactive guards only take effect
 when there is no TTY or when `--yes`/`NONINTERACTIVE`/`Auto_Install` is set.
 There is a single code path for both modes — no separate "agent mode" to keep
 in sync.
+
+---
+
+## 11. Release procedure for agents
+
+A formal release is created only by the `Strict release` workflow
+(`.github/workflows/release.yml`). Never create the tag or GitHub Release by
+hand. An agent MUST proceed in this order and stop at the first failure:
+
+1. Commit each independent change separately after review and container
+   verification. Do not mix a feature, a fix, and release metadata in one
+   commit.
+2. Rename the `Unreleased` heading in `CHANGELOG.md` to
+   `## vX.Y.Z — YYYY-MM-DD` (today's date, em dash, format enforced by the
+   workflow) and commit it as `chore(release): prepare vX.Y.Z`. The project
+   version lives only in the changelog heading and the tag; do not add a
+   version file. The next patch number follows the newest existing tag.
+3. Locally run `python3 tools/generate-sbom.py --project-version vX.Y.Z
+   --project-commit "$(git rev-parse HEAD)" --output <file>` then
+   `python3 tools/check-release-security.py <file> --expected-version vX.Y.Z`,
+   plus `tests/release_gate_test.sh` and `tests/sbom_test.sh`. Delete the
+   generated `tools/__pycache__` and the output afterwards.
+4. Push `main`, then block on the push-triggered `CI` and
+   `Privileged systemd integration` runs with `gh run watch --exit-status`.
+5. Only when both are green, dispatch
+   `gh workflow run release.yml --ref main -f version=vX.Y.Z`, confirm the run's
+   `headSha` equals the local `HEAD`, and block on it with `gh run watch`.
+6. Verify `git rev-list -n1 vX.Y.Z` equals that commit, the release is
+   `Latest`, and the published `SBOM.cdx.json` passes
+   `tools/check-release-security.py`.
+
+An agent MUST NOT dispatch the release while a prerequisite run is pending or
+red, re-run a failed release by editing the tag, or force-push `main`.
