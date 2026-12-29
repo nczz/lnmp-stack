@@ -253,8 +253,11 @@ This creates the vhost, issues the LE cert (webroot), installs it, injects the
 443 server block, and adds the HTTP→HTTPS 301 redirect.
 
 The generated WordPress rewrite returns 404 for the standard plugin directory
-entry points and every plugin-root `readme.txt`, for all HTTP methods, while
-leaving plugin assets available. Reconcile an existing installation explicitly:
+entry points, every plugin-root `readme.txt`, and every PHP-family file under
+`wp-content/uploads` (`.php`, `.php[0-9]*`, `.phtml`, `.phar`, `.pht`, `.phps`,
+with or without trailing PATH_INFO), for all HTTP methods, while leaving plugin
+assets and ordinary uploads available. Reconcile an existing installation
+explicitly; the same command upgrades an earlier managed block in place:
 
 ```bash
 lnmp --yes security wordpress-hardening

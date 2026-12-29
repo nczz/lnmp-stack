@@ -1333,6 +1333,8 @@ _rewrite_wordpress_hardening_file() {
             print "if ($uri = /wp-content/plugins) { return 404; }"
             print "if ($uri = /wp-content/plugins/) { return 404; }"
             print "if ($uri ~* ^/wp-content/plugins/[^/]+/readme\\.txt$) { return 404; }"
+            print "# Never serve or execute PHP-family files, or PATH_INFO under them, from uploads."
+            print "if ($uri ~* ^/wp-content/uploads/.*\\.(php[0-9]*|phtml|phar|pht|phps)(/|$)) { return 404; }"
             print "# END LNMP WORDPRESS HARDENING"
         }
 

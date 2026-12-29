@@ -190,9 +190,13 @@ originals on failure.
 
 WordPress vhosts created with `--rewrite wordpress` return 404 for the standard
 `/wp-content/plugins` directory entry points and case-insensitive plugin-root
-`readme.txt` requests. Public plugin assets remain available; blocking the
-entire plugin subtree would break normal CSS, JavaScript, images, fonts, and
-application endpoints. Existing installations can add the same baseline
+`readme.txt` requests. They also return 404 for any PHP-family file under
+`/wp-content/uploads/` (`.php`, `.php5`, `.php7`, `.phtml`, `.phar`, `.pht`,
+`.phps`, case-insensitive, with or without trailing PATH_INFO), so a script
+dropped into uploads is never handed to PHP-FPM. Public plugin assets and
+ordinary uploads remain available; blocking the entire plugin subtree would
+break normal CSS, JavaScript, images, fonts, and application endpoints. Existing
+installations can add the same baseline, or upgrade an earlier managed block,
 without replacing their remaining WordPress rewrite:
 
 ```bash
@@ -613,11 +617,14 @@ without replacing unrelated directives.
 WordPress plugin directory entry points and plugin-root `readme.txt` files
 return 404 when `--rewrite wordpress` is selected. GET, HEAD, and POST receive
 the same response; plugin-root `readme.txt` matching is case-insensitive and
-ignores query strings. Normal plugin assets remain reachable. This
-deterministic path policy complements CrowdSec's behavioral detection and does
-not require Cloudflare.
+ignores query strings. Normal plugin assets remain reachable. PHP-family files
+under `wp-content/uploads` receive the same 404 before static serving or
+PHP-FPM, independent of whether the file exists. This deterministic path policy
+complements CrowdSec's behavioral detection and does not require Cloudflare.
 The server rewrite phase applies this baseline before custom exact, regex, or
-`^~` plugin locations can select a handler.
+`^~` plugin locations can select a handler. A plugin that intentionally keeps
+executable PHP under uploads must move it elsewhere; the policy has no
+per-plugin exception.
 
 ## Shared CrowdSec Protection (Optional)
 

@@ -92,6 +92,8 @@ assert_count 1 'if ($uri = /wp-content/plugins/) { return 404; }' \
     "$TARGET" 'plugin path with slash'
 assert_count 1 'if ($uri ~* ^/wp-content/plugins/[^/]+/readme\.txt$) { return 404; }' \
     "$TARGET" 'plugin readme rule'
+assert_count 1 'if ($uri ~* ^/wp-content/uploads/.*\.(php[0-9]*|phtml|phar|pht|phps)(/|$)) { return 404; }' \
+    "$TARGET" 'uploads PHP rule'
 grep -Fq '# Operator-owned WordPress routing remains intact.' "$TARGET" \
     || fail 'operator rewrite content was not preserved'
 grep -Fq 'location ^~ /wp-content/plugins/' "$TARGET" \
@@ -108,6 +110,37 @@ cmp -s "${TEST_TMP}/legacy.before" "${FIRST_BACKUP}/wordpress.conf" \
 _repair_wordpress_hardening > "${TEST_TMP}/second.out"
 assert_count 1 'reload nginx' "$FAKE_SYSTEMCTL_LOG" 'idempotent reload'
 grep -Fq 'already current' "${TEST_TMP}/second.out" || fail 'idempotent status is missing'
+
+# A host carrying the previous managed block (plugin rules only) must be
+# upgraded in place: the old block is replaced, not duplicated, and operator
+# content outside the markers is untouched.
+cat > "$TARGET" <<'EOF'
+# BEGIN LNMP WORDPRESS HARDENING
+# Hide standard plugin discovery entry points without blocking public assets.
+if ($uri = /wp-content/plugins) { return 404; }
+if ($uri = /wp-content/plugins/) { return 404; }
+if ($uri ~* ^/wp-content/plugins/[^/]+/readme\.txt$) { return 404; }
+# END LNMP WORDPRESS HARDENING
+
+# Operator-owned routing after the previous block.
+location / {
+    try_files $uri $uri/ /index.php?$args;
+}
+EOF
+_repair_wordpress_hardening > "${TEST_TMP}/upgrade-prev-block.out"
+assert_count 1 '# BEGIN LNMP WORDPRESS HARDENING' "$TARGET" 'upgraded block start'
+assert_count 1 'if ($uri ~* ^/wp-content/uploads/.*\.(php[0-9]*|phtml|phar|pht|phps)(/|$)) { return 404; }' \
+    "$TARGET" 'upgraded uploads PHP rule'
+assert_count 1 '# Operator-owned routing after the previous block.' "$TARGET" \
+    'operator content after upgraded block'
+if grep -Fq 'already current' "${TEST_TMP}/upgrade-prev-block.out"; then
+    fail 'previous managed block was reported as current'
+fi
+_repair_wordpress_hardening > "${TEST_TMP}/upgrade-prev-block.again"
+grep -Fq 'already current' "${TEST_TMP}/upgrade-prev-block.again" \
+    || fail 'upgraded block is not idempotent'
+cp "${TEST_TMP}/legacy.before" "$TARGET"
+_repair_wordpress_hardening > /dev/null
 
 CANONICAL="${TEST_TMP}/canonical.conf"
 _rewrite_wordpress_hardening_file "${REPO_DIR}/conf/rewrite/wordpress.conf" "$CANONICAL"

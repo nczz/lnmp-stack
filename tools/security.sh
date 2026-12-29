@@ -31,8 +31,9 @@ Commands:
   php-script-guard  Add missing-script guards to unguarded FastCGI locations
                     and PHP-case guards to recognized generic handlers.
   wordpress-hardening
-                    Return 404 for WordPress plugin directory entry points and
-                    plugin-root readme.txt files without blocking public assets.
+                    Return 404 for WordPress plugin directory entry points,
+                    plugin-root readme.txt files, and PHP-family files under
+                    wp-content/uploads, without blocking public assets.
   unknown-host      Replace only the default HTTP/TLS servers with rejecting
                     catch-alls, creating the default TLS certificate if absent.
   service-logs      Restrict active service logs and install daily 365-day

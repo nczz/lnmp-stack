@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### WordPress Uploads PHP Refusal
+
+- Return 404 for PHP-family files (`.php`, `.php[0-9]*`, `.phtml`, `.phar`,
+  `.pht`, `.phps`) under `/wp-content/uploads/` in the managed WordPress
+  rewrite, case-insensitively and including trailing PATH_INFO, so a file
+  dropped into uploads is never passed to PHP-FPM or served as source.
+- Upgrade an earlier managed hardening block in place with
+  `lnmp --yes security wordpress-hardening`, preserving operator content
+  outside the markers and keeping the repair idempotent.
+- Cover fresh installs, in-place upgrade, and real Nginx behavior in the
+  privileged systemd integration test.
+
 ### Optional CrowdSec Central API
 
 - Add `lnmp crowdsec capi enable|disable|status` for opt-in CrowdSec Central

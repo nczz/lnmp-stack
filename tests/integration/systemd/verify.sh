@@ -241,6 +241,26 @@ wait_http_code 200 127.0.0.1 wordpress.e2e.test \
     /wp-content/plugins/example/assets/app.js
 wait_http_code 200 127.0.0.1 wordpress.e2e.test
 
+# PHP-family files under uploads are refused before PHP-FPM, including
+# PATH_INFO and case variants, while ordinary uploads stay public.
+install -d -o www -g www /home/wwwroot/wordpress.e2e.test/wp-content/uploads/2026
+printf '%s\n' '<?php echo "must-not-run";' \
+    > /home/wwwroot/wordpress.e2e.test/wp-content/uploads/2026/shell.php
+printf '%s\n' '<?php echo "must-not-run";' \
+    > /home/wwwroot/wordpress.e2e.test/wp-content/uploads/2026/shell.phtml
+printf '%s\n' image \
+    > /home/wwwroot/wordpress.e2e.test/wp-content/uploads/2026/photo.jpg
+chown -R www:www /home/wwwroot/wordpress.e2e.test/wp-content/uploads
+for method in GET HEAD POST; do
+    wait_http_code 404 127.0.0.1 wordpress.e2e.test \
+        /wp-content/uploads/2026/shell.php "$method"
+done
+wait_http_code 404 127.0.0.1 wordpress.e2e.test /wp-content/uploads/2026/shell.PHP
+wait_http_code 404 127.0.0.1 wordpress.e2e.test /wp-content/uploads/2026/shell.phtml
+wait_http_code 404 127.0.0.1 wordpress.e2e.test \
+    /wp-content/uploads/2026/shell.php/extra
+wait_http_code 200 127.0.0.1 wordpress.e2e.test /wp-content/uploads/2026/photo.jpg
+
 # Reconcile the same policy on an existing host, preserve the remaining
 # operator rewrite, and prove the explicit migration is idempotent.
 awk '
@@ -265,6 +285,8 @@ wait_http_code 404 127.0.0.1 wordpress.e2e.test \
     /wp-content/plugins/example/readme.txt
 wait_http_code 200 127.0.0.1 wordpress.e2e.test \
     /wp-content/plugins/example/assets/app.js
+wait_http_code 404 127.0.0.1 wordpress.e2e.test /wp-content/uploads/2026/shell.php
+wait_http_code 200 127.0.0.1 wordpress.e2e.test /wp-content/uploads/2026/photo.jpg
 
 # Force a generated vhost to fail the real nginx -t gate and prove rollback.
 printf '%s\n' 'this_directive_does_not_exist on;' \
