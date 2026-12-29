@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v1.7.61 — 2026-12-29
 
 ### WordPress Uploads PHP Refusal
 
@@ -26,7 +26,12 @@ All notable changes to this project are documented in this file.
   updates never register or change Central API settings.
 - Apply each change as a locked, root-only backed-up transaction that restores
   configuration and credentials when restart or authentication fails, and
-  remove already-pulled decisions when a pull is turned off.
+  remove already-pulled decisions when a pull is turned off. `disable` always
+  clears pulled decisions, so a failed purge is repaired by rerunning it.
+- Serialize rule updates, repair, and Central API changes on one lock so a
+  rollback cannot overwrite another transaction's configuration, and report
+  root-only registration state as unknown rather than absent for unprivileged
+  readers.
 
 ## v1.7.60 — 2026-12-27
 
