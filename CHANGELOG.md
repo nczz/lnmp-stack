@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v1.7.62 — 2026-12-31
 
 ### CrowdSec Central API Edge Identity Gate
 
