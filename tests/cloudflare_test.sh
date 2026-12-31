@@ -222,6 +222,13 @@ assert_line 'real_ip_header CF-Connecting-IP;' "$CLOUDFLARE_REAL_IP_FILE" 'real 
 assert_line 'real_ip_recursive off;' "$CLOUDFLARE_REAL_IP_FILE" 'single trusted hop'
 cp "$CLOUDFLARE_REAL_IP_FILE" "${TEST_TMP}/known-good.conf"
 cloudflare_real_ip_inspect
+# A file with the directives but no trusted range leaves Nginx on the proxy address.
+grep -v '^set_real_ip_from ' "${TEST_TMP}/known-good.conf" > "${TEST_TMP}/no-ranges.conf"
+cp "${TEST_TMP}/no-ranges.conf" "$CLOUDFLARE_REAL_IP_FILE"
+if cloudflare_real_ip_inspect > /dev/null 2>&1; then
+    fail 'real-IP inspection accepted a file without trusted ranges'
+fi
+cp "${TEST_TMP}/known-good.conf" "$CLOUDFLARE_REAL_IP_FILE"
 cp "${TEST_TMP}/base-v4" "$FAKE_V4"
 cp "${TEST_TMP}/base-v6" "$FAKE_V6"
 

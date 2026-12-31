@@ -779,13 +779,43 @@ neither upstream defaults nor a later manual registration can export data
 implicitly. Decisions come only from local detection until you opt in.
 
 ```bash
-lnmp --yes crowdsec capi enable                       # pull Community list, share nothing
+lnmp --yes crowdsec capi enable --direct-origin       # pull Community list, share nothing
+lnmp --yes crowdsec capi enable                       # same, on a host with Cloudflare real-IP
 lnmp --yes crowdsec capi enable --sharing on          # also contribute signals
 lnmp --yes crowdsec capi enable --pull-community off --sharing on
 lnmp --yes crowdsec capi enable --pull-blocklists on  # also console-subscribed lists
 lnmp --yes crowdsec capi disable
 lnmp crowdsec capi status [--remote]
 ```
+
+Pulled decisions and shared signals are keyed on the client address Nginx
+sees. Behind a proxy that does not restore visitor addresses, pulled IPs would
+never match real visitors and shared signals would name the proxy. A host
+cannot tell whether a proxy fronts it, so `enable` requires you to state which
+case applies:
+
+|Host state|`enable` result|
+|---|---|
+|Cloudflare real-IP configured and healthy|Proceeds|
+|Cloudflare real-IP configured but failing inspection or Nginx stopped|Refused, exit `69`|
+|No real-IP configuration, no `--direct-origin`|Refused, exit `64`|
+|`--direct-origin` while real-IP is configured|Refused, exit `64`|
+
+Refusals happen before the configuration lock, any backup, or any registration,
+so nothing changes. Behind Cloudflare, run
+`lnmp --yes cloudflare real-ip update` first. `--direct-origin` is your
+statement that visitors connect to this host directly; the tool cannot verify
+it, and it recognizes only the Cloudflare real-IP file. Behind any other CDN or
+proxy, restore client addresses in Nginx yourself before enabling, and do not
+treat a passing gate as proof. `disable` needs no declaration.
+
+`capi status` never contacts the Central API; it queries the local CrowdSec API
+and files. It reports the edge-identity state, the
+number of active decisions grouped by origin and scope (for example
+`CAPI Ip`, `CAPI Range`, `crowdsec Ip`), and the contents of the
+`lnmp-good-actors` allowlist (first 20 entries). Use it daily during the first
+week to compare against your Nginx 403 log before widening the rollout. If the
+local API cannot be reached it prints `unavailable` instead of failing.
 
 `enable` registers an anonymous machine with `api.crowdsec.net`. No CrowdSec
 account, email, or Console enrollment is involved. It is valid on standalone

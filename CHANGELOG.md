@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### CrowdSec Central API Edge Identity Gate
+
+- Require `lnmp crowdsec capi enable` to state how clients reach the host.
+  With Cloudflare real-IP configured it proceeds only after the existing
+  inspection passes (exit `69` otherwise); without it the command exits `64`
+  unless `--direct-origin` asserts that no proxy fronts the host. Pulled
+  decisions and shared signals are keyed on the address Nginx sees, so an
+  unrestored proxy address would make the list ineffective and report the
+  proxy as the attacker.
+- Behavior change: direct-origin hosts that previously ran
+  `capi enable` without flags must add `--direct-origin`. `disable` is
+  unaffected.
+- Refuse before the configuration lock, backup, or registration, so a refused
+  command leaves no state behind.
+- Make `lnmp cloudflare real-ip inspect` fail when the file has no
+  `set_real_ip_from` range. Without a trusted range Nginx ignores the header
+  and keeps the proxy address, so such a file must not count as verified.
+- Extend `lnmp crowdsec capi status` with the edge-identity state, active
+  decisions grouped by origin and scope, and the `lnmp-good-actors` allowlist.
+  It queries only the local API, never the Central API. Each origin is listed
+  separately because `cscli` deduplicates a combined listing without regard to
+  origin, and with `--all --origin` because `cscli` otherwise omits Central API
+  decisions. An allowlist lookup failure is reported as unavailable instead of
+  as a missing list, and the summary is also shown to unprivileged callers that
+  cannot read the root-only credentials.
+
 ## v1.7.61 — 2026-12-29
 
 ### WordPress Uploads PHP Refusal

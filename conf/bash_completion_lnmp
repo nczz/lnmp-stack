@@ -79,6 +79,10 @@ _lnmp_completion() {
             [[ "${COMP_WORDS[1]}" = "crowdsec" ]] \
                 && COMPREPLY=( $(compgen -W "enable disable status" -- "${cur}") )
             ;;
+        enable)
+            [[ "${COMP_WORDS[1]}" = "crowdsec" && "${COMP_WORDS[2]}" = "capi" ]] \
+                && COMPREPLY=( $(compgen -W "--sharing --pull-community --pull-blocklists --direct-origin" -- "${cur}") )
+            ;;
         addons)
             COMPREPLY=( $(compgen -W "install uninstall list" -- "${cur}") )
             ;;

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # lib/crowdsec.sh — Pinned CrowdSec engine and Nginx remediation management.
 # shellcheck disable=SC2154  # Version pins and cur_dir are provided by sourced files.
+# Callers must also source lib/cloudflare.sh: the Central API gate reuses its
+# real-IP inspection and file location.
 
 CROWDSEC_CONFIG_DIR="${CROWDSEC_CONFIG_DIR:-/etc/crowdsec}"
 CROWDSEC_DATA_DIR="${CROWDSEC_DATA_DIR:-/var/lib/crowdsec}"
@@ -1492,6 +1494,40 @@ _crowdsec_capi_registration_state() {
     fi
 }
 
+# Central API decisions and shared signals are keyed on the address Nginx sees.
+# Behind a proxy without restored client addresses, pulled IPs never match real
+# visitors and shared signals name the proxy instead of the attacker. The host
+# cannot tell whether it sits behind a proxy, so the operator must say which
+# case applies. Exit 64: the declaration is missing or contradictory; exit 69:
+# real-IP restoration is configured but not healthy.
+_crowdsec_require_edge_identity() {
+    local direct_origin="$1"
+    if [[ -e "$CLOUDFLARE_REAL_IP_FILE" || -L "$CLOUDFLARE_REAL_IP_FILE" ]]; then
+        if [[ "$direct_origin" = 1 ]]; then
+            printf '%s\n' \
+                '--direct-origin contradicts the Cloudflare real-IP configuration on this host.' \
+                'Remove --direct-origin, or remove the real-IP file if no proxy fronts this host.' >&2
+            return "$EX_USAGE"
+        fi
+        cloudflare_real_ip_inspect >/dev/null 2>&1 || {
+            printf '%s\n' \
+                'Cloudflare real-IP configuration is present but failed inspection.' \
+                'Run "lnmp cloudflare real-ip inspect", then "lnmp --yes cloudflare real-ip update".' >&2
+            return "$EX_UNAVAILABLE"
+        }
+        printf 'Edge identity: Cloudflare real-IP verified.\n'
+        return 0
+    fi
+    if [[ "$direct_origin" != 1 ]]; then
+        printf '%s\n' \
+            'No trusted-edge real-IP configuration was found.' \
+            'If this host is behind Cloudflare, run "lnmp --yes cloudflare real-ip update" first.' \
+            'If clients connect directly to this host, rerun with --direct-origin.' >&2
+        return "$EX_USAGE"
+    fi
+    printf 'Edge identity: direct origin declared by the operator.\n'
+}
+
 _crowdsec_capi_restore() {
     local backup_dir="$1" file
     for file in config.yaml console.yaml online_api_credentials.yaml; do
@@ -1511,7 +1547,7 @@ _crowdsec_capi_restore() {
 # credentials survive a rolled-back run. The remote machine entry cannot be
 # deleted by the client.
 _crowdsec_capi_apply() (
-    local mode="$1" sharing="$2" community="$3" blocklists="$4"
+    local mode="$1" sharing="$2" community="$3" blocklists="$4" direct_origin="${5:-0}"
     local config_file="${CROWDSEC_CONFIG_DIR}/config.yaml"
     local console_file="${CROWDSEC_CONFIG_DIR}/console.yaml"
     local cred_file="${CROWDSEC_CONFIG_DIR}/online_api_credentials.yaml"
@@ -1560,6 +1596,10 @@ _crowdsec_capi_apply() (
     if [[ "$role" = node ]]; then
         printf 'The Central API is configured on standalone or controller hosts only; nodes consume controller decisions.\n' >&2
         return "$EX_USAGE"
+    fi
+    # Checked before the lock, backup, or registration so a refusal leaves no trace.
+    if [[ "$mode" = enable ]]; then
+        _crowdsec_require_edge_identity "$direct_origin" || return $?
     fi
     grep -q '^    online_client:[[:space:]]*$' "$config_file" || {
         printf 'CrowdSec config.yaml has no managed online_client block.\n' >&2
@@ -1676,16 +1716,95 @@ _crowdsec_capi_apply() (
 )
 
 crowdsec_capi_enable() {
-    local sharing="$1" community="$2" blocklists="$3"
+    local sharing="$1" community="$2" blocklists="$3" direct_origin="${4:-0}"
     if [[ "$sharing" = off && "$community" = off && "$blocklists" = off ]]; then
         printf 'Every Central API setting is off; use "lnmp crowdsec capi disable".\n' >&2
         return "$EX_USAGE"
     fi
-    _crowdsec_capi_apply enable "$sharing" "$community" "$blocklists"
+    _crowdsec_capi_apply enable "$sharing" "$community" "$blocklists" "$direct_origin"
 }
 
 crowdsec_capi_disable() {
     _crowdsec_capi_apply disable off off off
+}
+
+# Active decisions grouped by origin and scope, one "origin scope count" line
+# per group; fails when the local API cannot be queried. Each origin is queried
+# on its own: cscli deduplicates a listing on type, scope, and value without
+# the origin, so one combined listing would hide a local decision for an
+# address that the Central API also bans. `--all` removes the default 100-alert
+# limit; `--origin` also admits Central API decisions, which cscli otherwise
+# omits.
+_crowdsec_decision_counts() {
+    local origin json
+    for origin in cscli crowdsec console cscli-import lists CAPI remediation_sync; do
+        json=$(_crowdsec_run_cscli decisions list --all --origin "$origin" -o json 2>/dev/null) \
+            || return 1
+        python3 -c '
+import collections, json, sys
+origin = sys.argv[1]
+counts = collections.Counter()
+for alert in json.load(sys.stdin) or []:
+    for decision in alert.get("decisions") or []:
+        counts[decision.get("scope") or "unknown"] += 1
+for scope, total in sorted(counts.items()):
+    print(origin, scope, total)
+' "$origin" <<< "$json" || return 1
+    done
+}
+
+# Operator allowlist values, one per line. Returns 2 when the allowlist does not
+# exist and 1 when the local API cannot answer, so an outage is never reported
+# as a missing list.
+_crowdsec_allowlist_values() {
+    local listing raw
+    listing=$(_crowdsec_run_cscli allowlists list -o raw 2>/dev/null) || return 1
+    python3 -c '
+import csv, sys
+names = {row.get("name") for row in csv.DictReader(sys.stdin)}
+sys.exit(0 if "lnmp-good-actors" in names else 2)
+' <<< "$listing" || return $?
+    raw=$(_crowdsec_run_cscli allowlists inspect lnmp-good-actors -o raw 2>/dev/null) || return 1
+    python3 -c '
+import csv, sys
+for row in csv.DictReader(sys.stdin):
+    if row.get("value"):
+        print(row["value"])
+' <<< "$raw"
+}
+
+_crowdsec_capi_observability() {
+    local counts origin scope total line values rc shown=0
+    printf 'Active decisions by origin:\n'
+    if counts=$(_crowdsec_decision_counts); then
+        if [[ -z "$counts" ]]; then
+            printf '  none\n'
+        else
+            while read -r origin scope total; do
+                printf '  %s %s: %s\n' "$origin" "$scope" "$total"
+            done <<< "$counts"
+        fi
+    else
+        printf '  unavailable (local API not reachable or managed files are root-only)\n'
+    fi
+    printf 'Operator allowlist (lnmp-good-actors):\n'
+    rc=0
+    values=$(_crowdsec_allowlist_values) || rc=$?
+    if (( rc == 2 )); then
+        printf '  not created; add known callbacks with "lnmp --yes crowdsec allow add"\n'
+    elif (( rc != 0 )); then
+        printf '  unavailable (local API not reachable or managed files are root-only)\n'
+    elif [[ -z "$values" ]]; then
+        printf '  empty\n'
+    else
+        while IFS= read -r line; do
+            (( shown < 20 )) || break
+            printf '  %s\n' "$line"
+            shown=$((shown + 1))
+        done <<< "$values"
+        total=$(wc -l <<< "$values" | tr -d ' ')
+        (( total <= 20 )) || printf '  ... and %s more\n' "$((total - 20))"
+    fi
 }
 
 # crowdsec_capi_status [remote]: local state only unless remote=1, because
@@ -1701,6 +1820,14 @@ crowdsec_capi_status() {
     printf 'Pull console blocklists: %s\n' "$(_crowdsec_online_setting blocklists)"
     printf 'Share custom scenarios: %s\n' "$(_crowdsec_console_setting share_custom)"
     printf 'Share tainted scenarios: %s\n' "$(_crowdsec_console_setting share_tainted)"
+    if [[ -e "$CLOUDFLARE_REAL_IP_FILE" || -L "$CLOUDFLARE_REAL_IP_FILE" ]]; then
+        printf 'Edge identity: Cloudflare real-IP configured (verify with "lnmp cloudflare real-ip inspect")\n'
+    else
+        printf 'Edge identity: no trusted-edge real-IP configuration (direct origin assumed)\n'
+    fi
+    if [[ "$registered" != no ]]; then
+        _crowdsec_capi_observability
+    fi
     if [[ "$remote" = 1 ]]; then
         if [[ "$registered" = unknown ]]; then
             printf 'Managed CrowdSec files are root-only; rerun as root.\n' >&2

@@ -12,6 +12,8 @@ source "${LNMP_DIR}/lib/common.sh"
 # shellcheck source=/dev/null
 source "${LNMP_DIR}/lib/vhost_security.sh"
 # shellcheck source=/dev/null
+source "${LNMP_DIR}/lib/cloudflare.sh"
+# shellcheck source=/dev/null
 source "${LNMP_DIR}/lib/crowdsec.sh"
 
 show_usage() {
@@ -24,7 +26,7 @@ Usage:
   lnmp crowdsec rules schedule {enable|status|disable}
   lnmp crowdsec allow add <IP-or-CIDR>
   lnmp --yes crowdsec capi enable [--sharing on|off] [--pull-community on|off]
-                                  [--pull-blocklists on|off]
+                                  [--pull-blocklists on|off] [--direct-origin]
   lnmp --yes crowdsec capi disable
   lnmp crowdsec capi status [--remote]
 
@@ -121,9 +123,13 @@ crowdsec_install_command() {
 }
 
 crowdsec_capi_enable_command() {
-    local sharing=off community=on blocklists=off
+    local sharing=off community=on blocklists=off direct_origin=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --direct-origin)
+                direct_origin=1
+                shift
+                ;;
             --sharing|--pull-community|--pull-blocklists)
                 [[ "${2:-}" = on || "${2:-}" = off ]] \
                     || die_code "$EX_USAGE" "$1 requires 'on' or 'off'."
@@ -139,7 +145,7 @@ crowdsec_capi_enable_command() {
         esac
     done
     check_root
-    crowdsec_capi_enable "$sharing" "$community" "$blocklists"
+    crowdsec_capi_enable "$sharing" "$community" "$blocklists" "$direct_origin"
 }
 
 case "${1:-}" in

@@ -208,6 +208,8 @@ cloudflare_real_ip_inspect() {
         || return "$EX_UNAVAILABLE"
     grep -Fqx 'real_ip_header CF-Connecting-IP;' "$CLOUDFLARE_REAL_IP_FILE" || return 1
     grep -Fqx 'real_ip_recursive off;' "$CLOUDFLARE_REAL_IP_FILE" || return 1
+    # Without a trusted range Nginx ignores the header and keeps the proxy address.
+    grep -q '^set_real_ip_from ' "$CLOUDFLARE_REAL_IP_FILE" || return 1
     "$CLOUDFLARE_NGINX_BIN" -t || return 1
     "$CLOUDFLARE_SYSTEMCTL" is-active --quiet nginx || return "$EX_UNAVAILABLE"
 }

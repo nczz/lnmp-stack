@@ -652,11 +652,20 @@ explicitly authorized it for that host. `install`, `repair`, and
 
 ```bash
 lnmp --yes crowdsec capi enable [--sharing on|off] [--pull-community on|off] \
-  [--pull-blocklists on|off]       # defaults: off, on, off
+  [--pull-blocklists on|off] [--direct-origin]   # defaults: off, on, off
 lnmp --yes crowdsec capi disable
-lnmp crowdsec capi status          # local files only
+lnmp crowdsec capi status          # local state, decision counts, allowlist
 lnmp crowdsec capi status --remote # authenticates to CAPI; never poll
 ```
+
+`enable` requires an edge-identity statement and refuses before any side
+effect otherwise. With Cloudflare real-IP configured it proceeds only when
+`lnmp cloudflare real-ip inspect` passes (else exit `69`) and rejects
+`--direct-origin` (exit `64`). Without that configuration it exits `64` unless
+`--direct-origin` is given. An agent MUST NOT add `--direct-origin` to satisfy
+the gate on its own: it asserts that no proxy fronts the host, which only the
+operator can know. Ask, or have the operator run
+`lnmp --yes cloudflare real-ip update` first.
 
 `enable` registers an anonymous machine (no account), is valid only on
 standalone and controller roles (a node exits `64`), and rewrites all three

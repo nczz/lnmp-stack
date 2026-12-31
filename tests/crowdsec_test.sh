@@ -28,6 +28,9 @@ export CROWDSEC_ENFORCEMENT_FILE="${LNMP_NGINX_CONF_DIR}/security/enforcement.d/
 export CROWDSEC_BACKUP_ROOT="${TEST_TMP}/backups"
 export CROWDSEC_SYSTEMCTL="${TEST_TMP}/bin/systemctl"
 export CROWDSEC_NGINX_BIN="${TEST_TMP}/bin/nginx"
+export CLOUDFLARE_NGINX_BIN="$CROWDSEC_NGINX_BIN"
+export CLOUDFLARE_SYSTEMCTL="$CROWDSEC_SYSTEMCTL"
+export CLOUDFLARE_REAL_IP_FILE="${TEST_TMP}/nginx/security/edge.d/cloudflare-real-ip.conf"
 export CROWDSEC_RULES_UPDATE_SERVICE_FILE="${TEST_TMP}/systemd/lnmp-crowdsec-rules-update.service"
 export CROWDSEC_RULES_UPDATE_TIMER_FILE="${TEST_TMP}/systemd/lnmp-crowdsec-rules-update.timer"
 export CROWDSEC_RULES_UPDATE_STATE_FILE="${TEST_TMP}/state/crowdsec-rules-update.state"
@@ -37,6 +40,8 @@ export CROWDSEC_RULES_UPDATE_LOCK_FILE="${TEST_TMP}/run/crowdsec-rules-update.lo
 source "${REPO_DIR}/versions.conf"
 # shellcheck source=/dev/null
 source "${REPO_DIR}/lib/common.sh"
+# shellcheck source=/dev/null
+source "${REPO_DIR}/lib/cloudflare.sh"
 # shellcheck source=/dev/null
 source "${REPO_DIR}/lib/crowdsec.sh"
 
@@ -323,6 +328,51 @@ if [[ "$*" == *'decisions delete'* ]]; then
     [[ "${FAKE_DECISIONS_DELETE_FAIL:-0}" != 1 ]] || exit 1
     exit 0
 fi
+if [[ "$*" == *'decisions list --all --origin '*' -o json'* ]]; then
+    [[ "${FAKE_DECISIONS_LIST_FAIL:-0}" != 1 ]] || exit 1
+    origin=$(sed -E 's/.*--origin ([^ ]+) .*/\1/' <<< "$*")
+    case "${FAKE_DECISIONS_LIST:-empty}" in
+        mixed)
+            # The same address is banned locally and by the Central API: a
+            # combined listing would deduplicate one of them away.
+            case "$origin" in
+                CAPI) printf '%s\n' '[{"decisions":[' \
+                    '{"origin":"CAPI","scope":"Ip","value":"198.51.100.1"},' \
+                    '{"origin":"CAPI","scope":"Ip","value":"192.0.2.9"},' \
+                    '{"origin":"CAPI","scope":"Range","value":"203.0.113.0/24"}]}]' ;;
+                crowdsec) printf '%s\n' '[{"decisions":[' \
+                    '{"origin":"crowdsec","scope":"Ip","value":"192.0.2.9"}]}]' ;;
+                *) printf '[]\n' ;;
+            esac
+            ;;
+        null) printf 'null\n' ;;
+        *) printf '[]\n' ;;
+    esac
+    exit 0
+fi
+if [[ "$*" == *'allowlists list -o raw'* ]]; then
+    [[ "${FAKE_ALLOWLIST_API_FAIL:-0}" != 1 ]] || exit 1
+    printf '%s\n' 'name,description,created_at,updated_at,console_managed,size'
+    [[ "${FAKE_ALLOWLIST:-absent}" = absent ]] \
+        || printf '%s\n' 'lnmp-good-actors,d,2026-12-31T00:00:00Z,2026-12-31T00:00:00Z,false,1' \
+               'other-list,d,2026-12-31T00:00:00Z,2026-12-31T00:00:00Z,false,9'
+    exit 0
+fi
+if [[ "$*" == *'allowlists inspect lnmp-good-actors -o raw'* ]]; then
+    case "${FAKE_ALLOWLIST:-absent}" in
+        absent) exit 1 ;;
+        empty) printf '%s\n' 'name,description,value,comment,expiration,created_at,console_managed' ;;
+        many)
+            printf '%s\n' 'name,description,value,comment,expiration,created_at,console_managed'
+            for i in $(seq 1 25); do
+                printf 'lnmp-good-actors,d,192.0.2.%s,c,never,2026-12-31T00:00:00Z,false\n' "$i"
+            done
+            ;;
+        *) printf '%s\n' 'name,description,value,comment,expiration,created_at,console_managed' \
+               'lnmp-good-actors,d,192.0.2.0/24,"office, hq",never,2026-12-31T00:00:00Z,false' ;;
+    esac
+    exit 0
+fi
 if [[ "$*" == *'bouncers add'* ]]; then
     [[ -f "$FAKE_ENGINE_ACTIVE" ]] || exit 69
     printf '%s\n' 'abcdefghijklmnopqrstuvwxyz123456'
@@ -379,6 +429,7 @@ if [[ "$*" = 'show lnmp-crowdsec-rules-update.timer --property=NextElapseUSecRea
     printf 'Thu 2026-12-10 06:00:00 UTC\n'
 fi
 if [[ "$*" = 'reload nginx' && "${FAKE_NGINX_RELOAD_FAIL:-0}" = 1 ]]; then exit 1; fi
+if [[ "$*" = 'is-active --quiet nginx' && "${FAKE_NGINX_INACTIVE:-0}" = 1 ]]; then exit 3; fi
 exit 0
 EOF
 cat > "$CROWDSEC_NGINX_BIN" <<'EOF'
@@ -828,7 +879,7 @@ assert_line 'Central API: not registered' "${TEST_TMP}/status-capi-off.out" 'sta
 # Enabling with every switch off is a usage error, not a registration.
 : > "$FAKE_CSCLI_LOG"
 set +e
-crowdsec_capi_enable off off off > /dev/null 2>&1
+crowdsec_capi_enable off off off 1 > /dev/null 2>&1
 rc=$?
 set -e
 assert_eq 64 "$rc" 'all-off enable rejection code'
@@ -837,11 +888,157 @@ if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail 'all-off enable contact
 # Nodes never register.
 printf '%s\n' node > "$CROWDSEC_ROLE_FILE"
 set +e
-crowdsec_capi_enable off on off > /dev/null 2>&1
+crowdsec_capi_enable off on off 1 > /dev/null 2>&1
 rc=$?
 set -e
 assert_eq 64 "$rc" 'node capi rejection code'
 printf '%s\n' standalone > "$CROWDSEC_ROLE_FILE"
+
+# --- Edge identity gate: the host cannot know whether a proxy fronts it ---
+count_capi_backups_gate() {
+    find "$CROWDSEC_BACKUP_ROOT" -maxdepth 1 -type d -name '*-crowdsec-capi-*' 2>/dev/null \
+        | wc -l | tr -d ' '
+}
+gate_assert_untouched() {
+    local label="$1"
+    if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail "${label}: contacted the Central API"; fi
+    [[ ! -s "$CAPI_CREDS" ]] || fail "${label}: wrote credentials"
+    cmp -s "$CAPI_CONFIG" "${TEST_TMP}/gate-config.before" || fail "${label}: changed config.yaml"
+    assert_eq "$gate_backups_before" "$(count_capi_backups_gate)" "${label}: left a backup"
+}
+mkdir -p "$(dirname "$CLOUDFLARE_REAL_IP_FILE")"
+rm -f "$CLOUDFLARE_REAL_IP_FILE"
+cp "$CAPI_CONFIG" "${TEST_TMP}/gate-config.before"
+gate_backups_before=$(count_capi_backups_gate)
+
+# 1. No real-IP file and no declaration: refuse before any side effect.
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off on off > /dev/null 2> "${TEST_TMP}/gate-undeclared.err"
+rc=$?
+set -e
+assert_eq 64 "$rc" 'undeclared edge identity code'
+grep -Fq -- '--direct-origin' "${TEST_TMP}/gate-undeclared.err" \
+    || fail 'undeclared edge identity gave no remedy'
+gate_assert_untouched 'undeclared edge identity'
+
+# 1b. A usage error is deterministic: transient lock contention must not mask it.
+exec 8> "$CROWDSEC_RULES_UPDATE_LOCK_FILE"
+flock -n 8
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off on off > /dev/null 2>&1
+rc=$?
+set -e
+flock -u 8
+exec 8>&-
+assert_eq 64 "$rc" 'edge gate must be evaluated before the configuration lock'
+gate_assert_untouched 'undeclared edge identity under lock contention'
+
+# 2. Real-IP file present, unhealthy: refuse with 69, no side effect.
+printf '%s\n' 'set_real_ip_from 192.0.2.0/24;' 'real_ip_header X-Forwarded-For;' \
+    > "$CLOUDFLARE_REAL_IP_FILE"
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off on off > /dev/null 2> "${TEST_TMP}/gate-broken.err"
+rc=$?
+set -e
+assert_eq 69 "$rc" 'unhealthy real-IP code'
+grep -Fq 'failed inspection' "${TEST_TMP}/gate-broken.err" || fail 'unhealthy real-IP not explained'
+gate_assert_untouched 'unhealthy real-IP'
+
+# 2b. Required directives but no trusted range: Nginx would keep the proxy
+#     address, so the file must not count as verified.
+printf '%s\n' 'real_ip_header CF-Connecting-IP;' 'real_ip_recursive off;' \
+    > "$CLOUDFLARE_REAL_IP_FILE"
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off on off > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 69 "$rc" 'real-IP file without trusted ranges code'
+gate_assert_untouched 'real-IP file without trusted ranges'
+
+# 3. Healthy file but nginx stopped: still unhealthy.
+printf '%s\n' 'set_real_ip_from 192.0.2.0/24;' 'real_ip_header CF-Connecting-IP;' \
+    'real_ip_recursive off;' > "$CLOUDFLARE_REAL_IP_FILE"
+: > "$FAKE_CSCLI_LOG"
+set +e
+FAKE_NGINX_INACTIVE=1 crowdsec_capi_enable off on off > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 69 "$rc" 'inactive nginx real-IP code'
+gate_assert_untouched 'inactive nginx'
+
+# 4. Healthy file plus --direct-origin contradict each other.
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off on off 1 > /dev/null 2> "${TEST_TMP}/gate-contradiction.err"
+rc=$?
+set -e
+assert_eq 64 "$rc" 'contradictory declaration code'
+grep -Fq 'contradicts' "${TEST_TMP}/gate-contradiction.err" || fail 'contradiction not explained'
+gate_assert_untouched 'contradictory declaration'
+
+# 5. A symlinked real-IP path counts as present and fails inspection.
+rm -f "$CLOUDFLARE_REAL_IP_FILE"
+ln -s "${TEST_TMP}/does-not-exist" "$CLOUDFLARE_REAL_IP_FILE"
+: > "$FAKE_CSCLI_LOG"
+set +e
+crowdsec_capi_enable off on off 1 > /dev/null 2>&1
+rc=$?
+set -e
+assert_eq 64 "$rc" 'symlinked real-IP with direct-origin code'
+gate_assert_untouched 'symlinked real-IP'
+rm -f "$CLOUDFLARE_REAL_IP_FILE"
+
+# 6. disable never needs an edge declaration, and a refused enable must not
+#    have leaked state into it.
+crowdsec_capi_disable > "${TEST_TMP}/gate-disable.out"
+grep -Fq 'already disabled' "${TEST_TMP}/gate-disable.out" || fail 'disable blocked by edge gate'
+
+# 7. Healthy real-IP configuration passes without --direct-origin.
+printf '%s\n' 'set_real_ip_from 192.0.2.0/24;' 'real_ip_header CF-Connecting-IP;' \
+    'real_ip_recursive off;' > "$CLOUDFLARE_REAL_IP_FILE"
+crowdsec_capi_enable off on off > "${TEST_TMP}/gate-cloudflare.out"
+grep -Fq 'Cloudflare real-IP verified' "${TEST_TMP}/gate-cloudflare.out" \
+    || fail 'verified edge identity not reported'
+crowdsec_capi_status 0 > "${TEST_TMP}/gate-status-edge.out"
+grep -Fq 'Edge identity: Cloudflare real-IP configured' "${TEST_TMP}/gate-status-edge.out" \
+    || fail 'status does not report configured real-IP'
+
+# --- Observability: counts by origin and scope, allowlist content ---
+FAKE_DECISIONS_LIST=mixed FAKE_ALLOWLIST=present crowdsec_capi_status 0 \
+    > "${TEST_TMP}/obs-mixed.out"
+assert_line '  CAPI Ip: 2' "${TEST_TMP}/obs-mixed.out" 'CAPI ip count'
+assert_line '  CAPI Range: 1' "${TEST_TMP}/obs-mixed.out" 'CAPI range count'
+# 192.0.2.9 is banned by both origins; each must still be counted once.
+assert_line '  crowdsec Ip: 1' "${TEST_TMP}/obs-mixed.out" 'local decision survives CAPI duplicate'
+assert_line '  192.0.2.0/24' "${TEST_TMP}/obs-mixed.out" 'allowlist value with quoted comment'
+FAKE_DECISIONS_LIST=null FAKE_ALLOWLIST=empty crowdsec_capi_status 0 > "${TEST_TMP}/obs-null.out"
+assert_line '  none' "${TEST_TMP}/obs-null.out" 'null decision list'
+assert_line '  empty' "${TEST_TMP}/obs-null.out" 'empty allowlist'
+FAKE_ALLOWLIST=absent crowdsec_capi_status 0 > "${TEST_TMP}/obs-absent.out"
+grep -Fq 'not created' "${TEST_TMP}/obs-absent.out" || fail 'absent allowlist not explained'
+FAKE_ALLOWLIST=present FAKE_ALLOWLIST_API_FAIL=1 crowdsec_capi_status 0 \
+    > "${TEST_TMP}/obs-allow-outage.out"
+if grep -Fq 'not created' "${TEST_TMP}/obs-allow-outage.out"; then
+    fail 'an allowlist API outage was reported as a missing allowlist'
+fi
+grep -Fq 'unavailable' "${TEST_TMP}/obs-allow-outage.out" || fail 'allowlist outage not reported'
+FAKE_ALLOWLIST=many crowdsec_capi_status 0 > "${TEST_TMP}/obs-many.out"
+assert_line '  ... and 5 more' "${TEST_TMP}/obs-many.out" 'allowlist truncation'
+assert_eq 20 "$(grep -c '^  192\.0\.2\.[0-9]*$' "${TEST_TMP}/obs-many.out")" 'allowlist shown cap'
+set +e
+FAKE_DECISIONS_LIST_FAIL=1 crowdsec_capi_status 0 > "${TEST_TMP}/obs-fail.out" 2>&1
+rc=$?
+set -e
+assert_eq 0 "$rc" 'unavailable decisions must not fail status'
+grep -Fq 'unavailable' "${TEST_TMP}/obs-fail.out" || fail 'unreachable local API not reported'
+grep -Fq -- 'decisions list --all --origin CAPI -o json' "$FAKE_CSCLI_LOG" \
+    || fail 'status did not query Central API decisions with --all and --origin'
+crowdsec_capi_disable > /dev/null
+rm -f "$CLOUDFLARE_REAL_IP_FILE"
 
 # Registration failure leaves every file untouched and no backup behind.
 count_capi_backups() {
@@ -850,14 +1047,14 @@ count_capi_backups() {
 cp "$CAPI_CONFIG" "${TEST_TMP}/capi-before.yaml"
 capi_backups_before=$(count_capi_backups)
 set +e
-FAKE_CAPI_REGISTER_FAIL=1 crowdsec_capi_enable off on off > /dev/null 2>&1
+FAKE_CAPI_REGISTER_FAIL=1 crowdsec_capi_enable off on off 1 > /dev/null 2>&1
 rc=$?
 set -e
 assert_eq 75 "$rc" 'failed registration code'
 cmp -s "$CAPI_CONFIG" "${TEST_TMP}/capi-before.yaml" || fail 'failed registration changed config.yaml'
 [[ ! -s "$CAPI_CREDS" ]] || fail 'failed registration wrote credentials'
 set +e
-FAKE_CAPI_REGISTER_EMPTY=1 crowdsec_capi_enable off on off > /dev/null 2>&1
+FAKE_CAPI_REGISTER_EMPTY=1 crowdsec_capi_enable off on off 1 > /dev/null 2>&1
 rc=$?
 set -e
 assert_eq 75 "$rc" 'unusable registration code'
@@ -869,7 +1066,7 @@ exec 8> "$CROWDSEC_RULES_UPDATE_LOCK_FILE"
 flock -n 8
 : > "$FAKE_CSCLI_LOG"
 set +e
-crowdsec_capi_enable off on off > /dev/null 2> "${TEST_TMP}/capi-lock.err"
+crowdsec_capi_enable off on off 1 > /dev/null 2> "${TEST_TMP}/capi-lock.err"
 rc=$?
 set -e
 assert_eq 75 "$rc" 'capi lock contention code'
@@ -891,7 +1088,7 @@ crowdsec_repair > /dev/null
 
 # Post-registration failure rolls the credentials and settings back.
 set +e
-FAKE_CAPI_STATUS_FAIL=1 crowdsec_capi_enable on on on \
+FAKE_CAPI_STATUS_FAIL=1 crowdsec_capi_enable on on on 1 \
     > "${TEST_TMP}/capi-rollback.out" 2> "${TEST_TMP}/capi-rollback.err"
 rc=$?
 set -e
@@ -903,7 +1100,7 @@ assert_eq rolled-back "$(cat "${CAPI_ROLLBACK}/status")" 'capi rollback status'
 assert_eq 700 "$(file_mode "$CAPI_ROLLBACK")" 'capi backup directory mode'
 
 # Pull-only: community on, sharing off, console lists off.
-crowdsec_capi_enable off on off > "${TEST_TMP}/capi-pull.out"
+crowdsec_capi_enable off on off 1 > "${TEST_TMP}/capi-pull.out"
 assert_line '      sharing: false' "$CAPI_CONFIG" 'pull-only sharing stays off'
 assert_line '        community: true' "$CAPI_CONFIG" 'pull-only community on'
 assert_line '        blocklists: false' "$CAPI_CONFIG" 'pull-only blocklists off'
@@ -921,7 +1118,7 @@ assert_line 'Sharing signals: off' "${TEST_TMP}/capi-status-pull.out" 'pull-only
 
 # Re-enable with sharing: reuses credentials, never registers a second machine.
 : > "$FAKE_CSCLI_LOG"
-crowdsec_capi_enable on on off > "${TEST_TMP}/capi-share.out"
+crowdsec_capi_enable on on off 1 > "${TEST_TMP}/capi-share.out"
 if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail 'second enable registered another machine'; fi
 assert_line '      sharing: true' "$CAPI_CONFIG" 'sharing enabled'
 grep -Fq 'Sharing sends' "${TEST_TMP}/capi-share.out" || fail 'sharing disclosure missing'
@@ -931,14 +1128,14 @@ fi
 
 # Turning pulls off removes only the origins no longer pulled.
 : > "$FAKE_CSCLI_LOG"
-crowdsec_capi_enable on off off > /dev/null
+crowdsec_capi_enable on off off 1 > /dev/null
 grep -Fq 'decisions delete --origin CAPI' "$FAKE_CSCLI_LOG" || fail 'community decisions not purged'
 grep -Fq 'decisions delete --origin lists' "$FAKE_CSCLI_LOG" || fail 'list decisions not purged'
 assert_line '        community: false' "$CAPI_CONFIG" 'community pull disabled'
 
 # A failed purge is reported but settings stay applied.
 set +e
-FAKE_DECISIONS_DELETE_FAIL=1 crowdsec_capi_enable on off off > /dev/null 2>&1
+FAKE_DECISIONS_DELETE_FAIL=1 crowdsec_capi_enable on off off 1 > /dev/null 2>&1
 rc=$?
 set -e
 assert_eq 75 "$rc" 'failed decision purge code'
@@ -958,7 +1155,7 @@ if grep -Fq 'capi register' "$FAKE_CSCLI_LOG"; then fail 'idempotent disable con
 
 # A purge that fails after disable committed is repaired by rerunning disable,
 # even though the host already reads as disabled.
-crowdsec_capi_enable on on on > /dev/null
+crowdsec_capi_enable on on on 1 > /dev/null
 set +e
 FAKE_DECISIONS_DELETE_FAIL=1 crowdsec_capi_disable > /dev/null 2> "${TEST_TMP}/capi-disable-purge.err"
 rc=$?
@@ -981,7 +1178,7 @@ awk '!/^      pull:$/ && !/^        (community|blocklists):/ && !/^      sharing
 cp "${TEST_TMP}/legacy.yaml" "$CAPI_CONFIG"
 crowdsec_capi_status 0 > "${TEST_TMP}/capi-status-legacy.out"
 assert_line 'Sharing signals: default(on)' "${TEST_TMP}/capi-status-legacy.out" 'legacy sharing default'
-crowdsec_capi_enable off on off > /dev/null
+crowdsec_capi_enable off on off 1 > /dev/null
 assert_line '      sharing: false' "$CAPI_CONFIG" 'legacy enable sharing explicit'
 assert_line '        community: true' "$CAPI_CONFIG" 'legacy enable community explicit'
 assert_eq 1 "$(grep -c '^    online_client:$' "$CAPI_CONFIG")" 'legacy enable single online_client'
@@ -989,7 +1186,7 @@ crowdsec_capi_disable > /dev/null
 
 # repair and rules update must preserve a registered, non-default configuration
 # byte for byte and never contact the Central API, even when they roll back.
-crowdsec_capi_enable on off on > /dev/null
+crowdsec_capi_enable on off on 1 > /dev/null
 CAPI_CONSOLE="${CROWDSEC_CONFIG_DIR}/console.yaml"
 for file in config.yaml console.yaml online_api_credentials.yaml; do
     cp "${CROWDSEC_CONFIG_DIR}/${file}" "${TEST_TMP}/preserve.${file}"
@@ -1014,9 +1211,14 @@ crowdsec_capi_disable > /dev/null
 # An unprivileged reader must not be told "not registered" about credentials it
 # cannot open. Root reads everything, so this only runs in non-root CI jobs.
 if [[ $(id -u) -ne 0 ]]; then
-    crowdsec_capi_enable off on off > /dev/null
+    crowdsec_capi_enable off on off 1 > /dev/null
     chmod 000 "$CAPI_CREDS"
     assert_eq unknown "$(_crowdsec_capi_registration_state)" 'unreadable credentials state'
+    crowdsec_capi_status 0 > "${TEST_TMP}/capi-status-unreadable.out"
+    grep -Fq 'Active decisions by origin:' "${TEST_TMP}/capi-status-unreadable.out" \
+        || fail 'unreadable credentials hid the observability summary'
+    grep -Fq 'Operator allowlist' "${TEST_TMP}/capi-status-unreadable.out" \
+        || fail 'unreadable credentials hid the allowlist summary'
     set +e
     crowdsec_capi_status 1 > /dev/null 2>&1
     rc=$?
