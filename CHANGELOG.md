@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v1.7.63 — 2027-01-02
 
 ### Canonical Domain Policy
 
