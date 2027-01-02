@@ -338,6 +338,57 @@ grep -Fq "    if (\$request_uri !~ \"^/\\.well-known/acme-challenge/\") {" \
 assert_eq 2 "$(grep -Fc 'location ^~ /.well-known/acme-challenge/' "$REDIRECT_CONF")" \
     'HTTP and HTTPS ACME challenge locations'
 
+: > "$ACME_CALL_LOG"
+env LNMP_ASSUME_YES=1 \
+    VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    WEBROOT_BASE="${VHOST_TEST_DIR}/www" \
+    REWRITE_DIR="${VHOST_TEST_DIR}/rewrite" \
+    NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+    WEB_OWNER="$(id -u):$(id -g)" \
+    ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" \
+    LNMP_BACKUP_ROOT="${TEST_TMP}/backups" \
+    bash "${REPO_DIR}/tools/vhost.sh" add canonical.example.com \
+        --domains 'www.canonical.example.com' --rewrite none --ssl \
+        --challenge dns --dns-provider dns_cf --dns-credentials "$CREDENTIALS" \
+        --canonical-domain canonical.example.com \
+        >"${TEST_TMP}/canonical-vhost-output" 2>&1
+CANONICAL_CONF="${VHOST_TEST_DIR}/conf/canonical.example.com.conf"
+assert_line 'ARG=www.canonical.example.com' "$ACME_CALL_LOG" \
+    'canonical alias certificate SAN'
+assert_eq 1 \
+    "$(grep -Fc 'return 301 $scheme://canonical.example.com$request_uri;' "$CANONICAL_CONF")" \
+    'HTTP scheme-preserving canonical redirect'
+assert_eq 1 \
+    "$(grep -Fc 'return 301 https://canonical.example.com$request_uri;' "$CANONICAL_CONF")" \
+    'HTTPS canonical redirect'
+assert_eq 2 "$(grep -Fc '# LNMP CANONICAL REDIRECT BEGIN' "$CANONICAL_CONF")" \
+    'HTTP and HTTPS canonical redirect blocks'
+assert_line '    ~^www\.canonical\.example\.com:/\.well-known/acme-challenge/ 0;' \
+    "$CANONICAL_CONF" 'canonical HTTP-01 exemption'
+
+: > "$ACME_CALL_LOG"
+env LNMP_ASSUME_YES=1 \
+    VHOST_DIR="${VHOST_TEST_DIR}/conf" \
+    WEBROOT_BASE="${VHOST_TEST_DIR}/www" \
+    REWRITE_DIR="${VHOST_TEST_DIR}/rewrite" \
+    NGINX_BIN="$NGINX_BIN" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" \
+    WEB_OWNER="$(id -u):$(id -g)" \
+    ACME_HOME="$ACME_HOME" SSL_DIR="$SSL_DIR" \
+    LNMP_BACKUP_ROOT="${TEST_TMP}/backups" \
+    bash "${REPO_DIR}/tools/vhost.sh" add canonical-https.example.com \
+        --domains 'www.canonical-https.example.com' --rewrite none --ssl --redirect \
+        --challenge dns --dns-provider dns_cf --dns-credentials "$CREDENTIALS" \
+        --canonical-domain canonical-https.example.com \
+        >"${TEST_TMP}/canonical-https-vhost-output" 2>&1
+CANONICAL_HTTPS_CONF="${VHOST_TEST_DIR}/conf/canonical-https.example.com.conf"
+assert_eq 2 \
+    "$(grep -Fc 'return 301 https://canonical-https.example.com$request_uri;' "$CANONICAL_HTTPS_CONF")" \
+    'one-hop HTTP and HTTPS canonical redirects'
+if grep -Fq 'return 301 $scheme://canonical-https.example.com$request_uri;' \
+        "$CANONICAL_HTTPS_CONF"; then
+    fail 'HTTPS-forced canonical mode retained a two-hop HTTP redirect'
+fi
+
 SELF_CONF="${VHOST_TEST_DIR}/conf/self.example.com.conf"
 SELF_WEBROOT="${VHOST_TEST_DIR}/www/self.example.com"
 mkdir -p "$SELF_WEBROOT"

@@ -265,7 +265,9 @@ export LNMP_ASSUME_YES=1
 export ACME_EMAIL="admin@example.com"          # optional but recommended
 
 # Preconditions: DNS for site.example.com already points here; port 80 open.
-lnmp vhost add site.example.com --rewrite wordpress --ssl --redirect
+lnmp vhost add site.example.com --domains "www.site.example.com" \
+  --rewrite wordpress --ssl --redirect \
+  --canonical-domain site.example.com
 ```
 This creates the vhost, issues the LE cert (webroot), installs it, injects the
 443 server block, and adds the HTTP→HTTPS 301 redirect.
@@ -398,6 +400,7 @@ When you cannot prompt, these MUST be passed as arguments or the command exits `
 |---------|---------------|
 | `vhost add <domain>` | `<domain>`; DNS-01 additionally requires `--ssl --challenge dns --dns-provider <hook>` and provider credentials/role |
 | `vhost del <domain>` | `<domain>` |
+| `vhost canonical <domain> --to <declared-domain>\|--off` | `<domain>` and exactly one policy action; `--to` must name an existing non-wildcard `server_name` |
 | `ssl install <domain>` | `<domain>`; DNS-01 additionally requires `--challenge dns --dns-provider <hook>` and provider credentials/role |
 | `ssl revoke <domain>` | `<domain>` |
 | `ssl self <domain>` | `<domain>` |
@@ -413,7 +416,13 @@ When you cannot prompt, these MUST be passed as arguments or the command exits `
 
 HTTP-01 remains the default. Optional values fall back safely, but supplied
 domains, webroots, rewrites, challenge settings, providers, propagation waits,
-and secret files MUST pass the allowlists and ownership/mode checks above.
+canonical domains, and secret files MUST pass the allowlists and
+ownership/mode checks above. `--canonical-domain` never adds an implicit DNS
+name or certificate SAN: declare every accepted name with `--domains`.
+Canonical redirects preserve the path and query string, exempt HTTP-01, and
+compose independently with the HTTP-to-HTTPS `--redirect` switch. Existing
+vhosts use the backed-up, validation-gated `lnmp --yes vhost canonical`
+transaction to change or disable the policy.
 
 ---
 

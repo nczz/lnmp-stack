@@ -582,6 +582,14 @@ lnmp vhost add example.com --domains "*.example.com" --ssl \
   --dns-credentials /etc/lnmp/cloudflare-dns.env --redirect
 
 
+# Canonicalize every declared alias in one hop while preserving path/query.
+lnmp vhost add example.com --domains "www.example.com" --ssl --redirect \
+  --canonical-domain example.com
+
+# Change or disable the policy on an existing vhost.
+lnmp vhost canonical example.com --to www.example.com
+lnmp vhost canonical example.com --off
+
 # API and webhook modes never require browser CAPTCHA.
 lnmp vhost add api.example.com --security-mode api
 
@@ -593,7 +601,7 @@ lnmp vhost list
 
 Options include `--domains`, `--webroot`, `--rewrite`, `--security-mode`,
 `--ssl`, `--challenge`, `--dns-provider`, `--dns-credentials`, `--dns-sleep`,
-and `--redirect`.
+`--redirect`, and `--canonical-domain`.
 
 | Mode | Contract |
 |------|----------|
@@ -607,6 +615,22 @@ The selector is independent of any upstream proxy. Local enforcement can use
 it with direct-origin traffic; an optional edge proxy can consume the same
 policy later. Sites on one host share high-confidence decisions by default,
 while this single mode field preserves application-specific handling.
+
+`--redirect` remains the independent HTTP-to-HTTPS switch.
+`--canonical-domain` selects one exact name already declared by the primary
+domain or `--domains`; it never invents a DNS name or certificate SAN. Every
+other declared name redirects with HTTP 301 to that target, preserving
+`$request_uri` and bypassing `/.well-known/acme-challenge/`. Without
+`--redirect`, an HTTP alias remains HTTP and an HTTPS alias remains HTTPS.
+Combining both options sends HTTP and HTTPS aliases directly to the canonical
+HTTPS URL in one hop. Wildcard server names are intentionally rejected for a
+canonical policy because their broad redirect ownership is ambiguous.
+
+Existing vhosts can change the target transactionally with
+`lnmp --yes vhost canonical <domain> --to <declared-domain>` or remove only the
+managed policy with `--off`. The command backs up the vhost, validates the full
+Nginx configuration, reloads only a healthy service, and restores the original
+file on validation or reload failure.
 
 Generated PHP locations include the shared `php_fastcgi.conf` existence policy
 and reject noncanonical PHP case variants before static serving, application

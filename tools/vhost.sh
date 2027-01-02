@@ -21,6 +21,8 @@ _LNMP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -f "${_LNMP_DIR}/lib/common.sh" ]] && source "${_LNMP_DIR}/lib/common.sh"
 # shellcheck source=/dev/null
 source "${_LNMP_DIR}/lib/vhost_security.sh"
+# shellcheck source=/dev/null
+source "${_LNMP_DIR}/lib/vhost_canonical.sh"
 
 show_add_usage() {
     cat <<'EOF'
@@ -46,6 +48,8 @@ Options:
   --dns-credentials file   Optional root/operator-owned mode-600 credential file.
   --dns-sleep seconds      Optional DNS propagation wait, 1-3600.
   --redirect               With --ssl, force HTTP -> HTTPS 301 redirect.
+  --canonical-domain name  Redirect every declared alias to this exact domain.
+                           The target must be <domain> or one of --domains.
   --help, -h               Show this help.
 
 Agent / CI rules:
@@ -55,10 +59,13 @@ Agent / CI rules:
   - --ssl defaults to HTTP-01. DNS-01 is explicit and requires a supported DNS
     provider plus least-privilege credentials or an AWS IAM role.
   - The HTTP vhost is reloaded before either certificate challenge runs.
+  - Canonical redirects preserve the request path and query string, exempt
+    HTTP-01, and never add an implicit DNS name or certificate SAN.
 
 Examples:
   lnmp --yes vhost add example.com --rewrite wordpress
-  lnmp --yes vhost add example.com --domains "www.example.com" --ssl
+  lnmp --yes vhost add example.com --domains "www.example.com" --ssl \
+    --redirect --canonical-domain example.com
   lnmp --yes vhost add api.example.com --security-mode api
   lnmp --yes vhost add example.com --domains "*.example.com" --ssl \
     --challenge dns --dns-provider dns_cf \
@@ -229,6 +236,7 @@ _vhost_stage_delete() (
 vhost_add() {
     local domain="" more_domains="" webroot="" rewrite="none" enable_ssl="n" force_redirect="n"
     local challenge="http" dns_provider="" dns_credentials="" dns_sleep=""
+    local canonical_domain=""
     local security_mode="${Vhost_Default_Security_Mode:-managed}" security_mode_explicit=0
 
     # Parse CLI args
@@ -242,6 +250,7 @@ vhost_add() {
             --dns-provider)    _require_option_arg "$1" "${2:-}"; dns_provider="$2"; shift 2 ;;
             --dns-credentials) _require_option_arg "$1" "${2:-}"; dns_credentials="$2"; shift 2 ;;
             --dns-sleep)       _require_option_arg "$1" "${2:-}"; dns_sleep="$2"; shift 2 ;;
+            --canonical-domain) _require_option_arg "$1" "${2:-}"; canonical_domain="$2"; shift 2 ;;
             --ssl)             enable_ssl="y"; shift ;;
             --redirect)        force_redirect="y"; shift ;;
             --help|-h)         show_add_usage; exit 0 ;;
@@ -257,6 +266,9 @@ vhost_add() {
             [[ -n "$domain" ]] || die_code "$EX_USAGE" "Domain cannot be empty."
 
             read -r -p "More domains (space-separated, or empty): " more_domains
+            if [[ -n "$more_domains" ]]; then
+                read -r -p "Canonical domain (declared name, or empty): " canonical_domain
+            fi
 
             [[ -n "$webroot" ]] || {
                 local default_root="${WEBROOT_BASE}/${domain}"
@@ -275,7 +287,7 @@ vhost_add() {
 
             read -r -p "Enable SSL via Let's Encrypt? [y/N]: " enable_ssl
         else
-            die_code "$EX_USAGE" "Domain required. Usage: vhost.sh add <domain> [--domains \"...\"] [--webroot /path] [--rewrite name] [--security-mode mode] [--ssl] [--redirect]"
+            die_code "$EX_USAGE" "Domain required. Usage: vhost.sh add <domain> [--domains \"...\"] [--webroot /path] [--rewrite name] [--security-mode mode] [--ssl] [--redirect] [--canonical-domain name]"
         fi
     fi
 
@@ -321,6 +333,8 @@ vhost_add() {
             seen+="${normalized},"
         done
     fi
+    [[ -z "$canonical_domain" ]] \
+        || vhost_canonical_validate_names "$canonical_domain" "$domain" "${more_domain_list[@]}"
     validate_abs_path "webroot" "$webroot"
     _validate_rewrite "$rewrite"
 
@@ -381,6 +395,21 @@ server {
     }
 }
 EOF
+    if [[ -n "$canonical_domain" ]]; then
+        local canonical_rendered canonical_rc=0
+        canonical_rendered=$(mktemp "${VHOST_DIR}/.${domain}.canonical.XXXXXX") || {
+            rm -f -- "$conf_temp" "$mode_temp"
+            die_code "$EX_UNAVAILABLE" "Cannot stage canonical-domain configuration."
+        }
+        vhost_canonical_render_file "$conf_temp" "$canonical_rendered" "$canonical_domain" \
+            || canonical_rc=$?
+        if (( canonical_rc != 0 )); then
+            rm -f -- "$conf_temp" "$mode_temp" "$canonical_rendered"
+            exit "$canonical_rc"
+        fi
+        cat "$canonical_rendered" > "$conf_temp"
+        rm -f -- "$canonical_rendered"
+    fi
     chmod 0644 "$conf_temp"
     local activation_rc=0
     _vhost_activate_add "$conf_temp" "$conf_file" "$mode_temp" "$mode_file" "$domain" \
@@ -464,6 +493,61 @@ vhost_list() {
     done
 }
 
+show_canonical_usage() {
+    cat <<'EOF'
+Usage:
+  lnmp vhost canonical <domain> --to <declared-domain>
+  lnmp vhost canonical <domain> --off
+
+The canonical target must already appear in the vhost's server_name values.
+The command never adds DNS names or certificate SANs. Redirects use HTTP 301,
+preserve the request path and query string, and exempt HTTP-01 challenges.
+EOF
+}
+
+vhost_canonical() {
+    local domain="" desired="" action=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --to)
+                _require_option_arg "$1" "${2:-}"
+                [[ -z "$action" ]] || {
+                    show_canonical_usage
+                    die_code "$EX_USAGE" "Use exactly one of --to or --off."
+                }
+                desired="$2"
+                action=to
+                shift 2
+                ;;
+            --off)
+                [[ -z "$action" ]] || {
+                    show_canonical_usage
+                    die_code "$EX_USAGE" "Use exactly one of --to or --off."
+                }
+                desired=off
+                action=off
+                shift
+                ;;
+            --help|-h|help) show_canonical_usage; exit 0 ;;
+            -*) show_canonical_usage; die_code "$EX_USAGE" "Unknown option: $1" ;;
+            *)
+                if [[ -z "$domain" ]]; then
+                    domain="$1"
+                else
+                    show_canonical_usage
+                    die_code "$EX_USAGE" "Unexpected argument: $1"
+                fi
+                shift
+                ;;
+        esac
+    done
+    [[ -n "$domain" && -n "$action" ]] || {
+        show_canonical_usage
+        die_code "$EX_USAGE" "Domain and exactly one of --to or --off are required."
+    }
+    vhost_canonical_set "$domain" "$desired"
+}
+
 show_security_usage() {
     cat <<'EOF'
 Usage:
@@ -505,14 +589,15 @@ vhost_security() {
 show_usage() {
     cat <<'EOF'
 Usage:
-  lnmp vhost {add|del|list|security}
-  vhost.sh {add|del|list|security}
+  lnmp vhost {add|del|list|security|canonical}
+  vhost.sh {add|del|list|security|canonical}
 
 Commands:
   add <domain> [options]       Add virtual host. See: lnmp vhost add --help
   del <domain>                 Remove vhost config; preserves webroot.
   list                         List configured virtual hosts.
   security <domain> --mode M   Change one vhost's shared security policy.
+  canonical <domain> ...       Set or disable its canonical-domain policy.
 
 Agent / CI rules:
   - Use lnmp --yes vhost ... for deterministic non-interactive execution.
@@ -550,6 +635,10 @@ case "${1:-}" in
     security)
         shift
         vhost_security "$@"
+        ;;
+    canonical)
+        shift
+        vhost_canonical "$@"
         ;;
     list|ls)
         shift

@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### Canonical Domain Policy
+
+- Add `lnmp vhost add --canonical-domain <declared-domain>` without overloading
+  the existing HTTP-to-HTTPS `--redirect` switch. Every declared alias redirects
+  with HTTP 301 while preserving the path and query string; combining both
+  options reaches canonical HTTPS in one hop.
+- Add transactional `lnmp vhost canonical <domain> --to <declared-domain>|--off`
+  management for existing vhosts, with protected backup, full Nginx validation,
+  service-health verification, and rollback.
+- Keep HTTP-01 reachable on every alias, reject undeclared or wildcard
+  canonical policies before mutation, refresh managed redirects during SSL
+  installation and repair, and cover all four redirect modes with behavior and
+  real-Nginx integration tests.
+
 ## v1.7.62 — 2026-12-31
 
 ### CrowdSec Central API Edge Identity Gate

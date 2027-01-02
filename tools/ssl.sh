@@ -20,6 +20,8 @@ source "${_LNMP_DIR}/versions.conf"
 [[ -f "${_LNMP_DIR}/lib/common.sh" ]] && source "${_LNMP_DIR}/lib/common.sh"
 # shellcheck source=/dev/null
 source "${_LNMP_DIR}/lib/vhost_security.sh"
+# shellcheck source=/dev/null
+source "${_LNMP_DIR}/lib/vhost_canonical.sh"
 
 # Resolve the ACME registration email from multiple sources, in priority order:
 #   1. explicit argument   2. ACME_EMAIL env   3. Acme_Email in lnmp.conf.local
@@ -818,6 +820,14 @@ ssl_repair() {
         if _rewrite_managed_vhost "$vhost_conf" "" "$backup_dir"; then
             changed=$((changed + 1))
         fi
+        local canonical_rc=0
+        vhost_canonical_refresh_file "$vhost_conf" || canonical_rc=$?
+        case "$canonical_rc" in
+            0) changed=$((changed + 1)) ;;
+            1) ;;
+            *) die_code "$EX_UNAVAILABLE" \
+                "Cannot refresh canonical-domain policy in ${vhost_conf}." ;;
+        esac
     done
 
     if (( changed == 0 )); then
@@ -947,7 +957,7 @@ _ssl_sync_security_names() {
         END { if (mode == "") exit 4; print mode }
     ' "$target") || return 2
     vhost_security_validate_mode "$mode" >/dev/null || return 2
-    names_output=$(vhost_security_names_from_file "$vhost_conf") || return 2
+    names_output=$(vhost_names_from_file "$vhost_conf") || return 2
     [[ -n "$names_output" ]] || return 2
     mapfile -t names <<< "$names_output"
 
@@ -978,6 +988,7 @@ _apply_ssl_vhost() (
     local server_names="$domain" policy_repaired="n" policy_rc
     local vhost_conf backup_dir repaired="n" rewrite="none" rewrite_line
     local transaction_started=0 mutation=0 committed=0 rollback_rc=0
+    local canonical_rc=0
     local service="${LNMP_NGINX_SERVICE:-nginx}"
 
     if [[ -n "$more_domains" ]]; then
@@ -1039,6 +1050,14 @@ _apply_ssl_vhost() (
     if _rewrite_managed_vhost "$vhost_conf" "$server_names" "$backup_dir" "$cert_dir"; then
         repaired="y"
     fi
+    canonical_rc=0
+    vhost_canonical_refresh_file "$vhost_conf" || canonical_rc=$?
+    case "$canonical_rc" in
+        0) repaired="y" ;;
+        1) ;;
+        *) die_code "$EX_UNAVAILABLE" \
+            "Cannot refresh canonical-domain policy in ${vhost_conf}." ;;
+    esac
     _ssl_vhost_signal_hook rewrite
 
     if _managed_https_server_exists "$vhost_conf"; then
@@ -1127,6 +1146,13 @@ server {
 }
 EOF
     _ssl_vhost_signal_hook append
+    canonical_rc=0
+    vhost_canonical_refresh_file "$vhost_conf" || canonical_rc=$?
+    case "$canonical_rc" in
+        0|1) ;;
+        *) die_code "$EX_UNAVAILABLE" \
+            "Cannot refresh canonical-domain policy in ${vhost_conf}." ;;
+    esac
     if _ssl_sync_security_names "$domain" "$backup_dir" "$vhost_conf"; then
         policy_repaired="y"
         _ssl_vhost_signal_hook policy

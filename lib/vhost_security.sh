@@ -66,43 +66,6 @@ vhost_security_require_ready() {
     return "$EX_UNAVAILABLE"
 }
 
-vhost_security_names_from_file() {
-    local file="$1"
-    [[ -f "$file" && ! -L "$file" ]] || {
-        printf 'Vhost configuration must be a regular, non-symlink file: %s\n' "$file" >&2
-        return "$EX_UNAVAILABLE"
-    }
-
-    awk '
-        {
-            line = $0
-            sub(/[[:space:]]*#.*/, "", line)
-            if (!collecting) {
-                if (line !~ /^[[:space:]]*server_name([[:space:]]|$)/) next
-                sub(/^[[:space:]]*server_name/, "", line)
-                collecting = 1
-            }
-            count = split(line, fields, /[[:space:]]+/)
-            for (i = 1; i <= count; i++) {
-                name = fields[i]
-                if (name == "") continue
-                complete = name ~ /;$/
-                sub(/;$/, "", name)
-                if (name != "" && !seen[name]++) print name
-                if (complete) {
-                    collecting = 0
-                    complete = 0
-                    break
-                }
-            }
-        }
-        END {
-            if (collecting) exit 2
-        }
-    ' "$file"
-}
-
-
 vhost_security_render_mode_file() {
     local mode="$1" output="$2"
     shift 2
@@ -204,7 +167,7 @@ vhost_security_set() (
         }
     fi
 
-    names_output=$(vhost_security_names_from_file "$vhost_file") || return $?
+    names_output=$(vhost_names_from_file "$vhost_file") || return $?
     [[ -n "$names_output" ]] || {
         printf 'No server_name values found in vhost: %s\n' "$vhost_file" >&2
         return "$EX_UNAVAILABLE"
@@ -401,7 +364,7 @@ vhost_security_sync_vhost() {
 
     vhost_security_is_ready || return 1
     [[ -e "$(vhost_security_mode_path "$domain")" || -L "$(vhost_security_mode_path "$domain")" ]] || return 1
-    names_output=$(vhost_security_names_from_file "$vhost_file") || return 2
+    names_output=$(vhost_names_from_file "$vhost_file") || return 2
     [[ -n "$names_output" ]] || {
         printf 'No server_name values found in vhost: %s\n' "$vhost_file" >&2
         return 2

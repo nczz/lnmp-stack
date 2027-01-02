@@ -99,6 +99,44 @@ validate_certificate_domain_list() {
     done
 }
 
+# vhost_names_from_file <file> — emit unique server_name values from every
+# server block, including declarations split across multiple lines.
+vhost_names_from_file() {
+    local file="$1"
+    [[ -f "$file" && ! -L "$file" ]] || {
+        printf 'Vhost configuration must be a regular, non-symlink file: %s\n' "$file" >&2
+        return "$EX_UNAVAILABLE"
+    }
+
+    awk '
+        {
+            line = $0
+            sub(/[[:space:]]*#.*/, "", line)
+            if (!collecting) {
+                if (line !~ /^[[:space:]]*server_name([[:space:]]|$)/) next
+                sub(/^[[:space:]]*server_name/, "", line)
+                collecting = 1
+            }
+            count = split(line, fields, /[[:space:]]+/)
+            for (i = 1; i <= count; i++) {
+                name = fields[i]
+                if (name == "") continue
+                complete = name ~ /;$/
+                sub(/;$/, "", name)
+                if (name != "" && !seen[name]++) print name
+                if (complete) {
+                    collecting = 0
+                    complete = 0
+                    break
+                }
+            }
+        }
+        END {
+            if (collecting) exit 2
+        }
+    ' "$file"
+}
+
 validate_dns_provider() {
     case "$1" in
         dns_cf|dns_aws|dns_ali|dns_dp) return 0 ;;

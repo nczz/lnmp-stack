@@ -39,6 +39,41 @@ wait_http_code() {
     fail "$method $host${path} from $source returned ${code:-none}, expected $expected"
 }
 
+wait_http_redirect() {
+    local expected=$1 source=$2 host=$3 path=$4 actual=''
+    for _ in $(seq 1 45); do
+        actual=$(curl --interface "$source" --max-time 3 --silent \
+            --output /dev/null --write-out '%{redirect_url}' \
+            -H "Host: $host" "http://127.0.0.1${path}" || true)
+        [[ "$actual" == "$expected" ]] && return 0
+        sleep 1
+    done
+    fail "$host$path redirected to ${actual:-missing}, expected $expected"
+}
+
+wait_https_redirect() {
+    local expected=$1 host=$2 path=$3 actual=''
+    for _ in $(seq 1 45); do
+        actual=$(curl --noproxy '*' --max-time 3 --silent --insecure \
+            --output /dev/null --write-out '%{redirect_url}' \
+            --resolve "${host}:443:127.0.0.1" "https://${host}${path}" || true)
+        [[ "$actual" == "$expected" ]] && return 0
+        sleep 1
+    done
+    fail "HTTPS $host$path redirected to ${actual:-missing}, expected $expected"
+}
+
+wait_https_body() {
+    local expected=$1 host=$2 path=${3:-/} actual=''
+    for _ in $(seq 1 45); do
+        actual=$(curl --noproxy '*' --max-time 3 --silent --insecure \
+            --resolve "${host}:443:127.0.0.1" "https://${host}${path}" || true)
+        [[ "$actual" == "$expected" ]] && return 0
+        sleep 1
+    done
+    fail "HTTPS $host$path returned ${actual:-missing}, expected $expected"
+}
+
 [[ $(id -u) -eq 0 ]] || fail 'integration verifier must run as root'
 [[ $(uname -m) == x86_64 ]] || fail 'CrowdSec pinned engine requires an amd64 container'
 [[ $(ps -p 1 -o comm=) == systemd ]] || fail 'PID 1 is not systemd'
@@ -130,6 +165,32 @@ for spec in \
     chown www:www "/home/wwwroot/$host/index.html"
     wait_http_code 200 127.0.0.1 "$host"
 done
+
+# Canonical-domain policy preserves HTTP when scheme redirection is disabled,
+# exempts HTTP-01, then becomes a one-hop HTTPS redirect after SSL is enabled.
+lnmp --yes vhost add canonical.e2e.test \
+    --domains 'www.canonical.e2e.test' --rewrite none \
+    --canonical-domain canonical.e2e.test
+printf '%s\n' canonical-ok > /home/wwwroot/canonical.e2e.test/index.html
+chown www:www /home/wwwroot/canonical.e2e.test/index.html
+wait_http_code 200 127.0.0.1 canonical.e2e.test
+wait_http_redirect 'http://canonical.e2e.test/deep/path?item=1' \
+    127.0.0.1 www.canonical.e2e.test '/deep/path?item=1'
+wait_http_code 404 127.0.0.1 www.canonical.e2e.test \
+    '/.well-known/acme-challenge/missing-token'
+
+lnmp --yes ssl self canonical.e2e.test
+wait_http_redirect 'https://canonical.e2e.test/deep/path?item=1' \
+    127.0.0.1 www.canonical.e2e.test '/deep/path?item=1'
+wait_https_redirect 'https://canonical.e2e.test/deep/path?item=1' \
+    www.canonical.e2e.test '/deep/path?item=1'
+wait_https_body canonical-ok canonical.e2e.test
+wait_http_code 404 127.0.0.1 www.canonical.e2e.test \
+    '/.well-known/acme-challenge/missing-token'
+
+lnmp --yes vhost canonical canonical.e2e.test --off
+wait_https_body canonical-ok www.canonical.e2e.test
+lnmp --yes vhost del canonical.e2e.test
 
 # Fresh vhosts must reject PHP case variants and path-info before static files,
 # WordPress routing, or PHP-FPM can expose or process them.
